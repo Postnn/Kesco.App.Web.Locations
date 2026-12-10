@@ -1,0 +1,42 @@
+@page "/Locations/LocationForm"
+@page "/Locations/LocationForm.aspx"
+@using Clayzor.Lib.Entities.Locations
+@using Clayzor.Lib.Web.Controls.Services
+
+<PageTitle>@(_model is null ? "Добавление расположения" : "Редактирование расположения")</PageTitle>
+<NavigationLock ConfirmExternalNavigation="@IsModified" />
+
+<ClayEntityForm Options="_formOptions" Loading="@(_loading || _saving)"
+                LoadingText="@(_saving ? "Сохранение расположения…" : "Загрузка расположения…")">
+    <Toolbar>
+        <ClayToolbar>
+            <ClayToolbarButton Options="_okOptions" Disabled="@(_loading || _saving || !_loaded)" OnClick="SaveAsync" />
+            <ClayToolbarButton Options="_refreshOptions" Disabled="@(_loading || _saving)" OnClick="LoadAsync" />
+            <ClayToolbarButton Options="_cancelOptions" Disabled="@(_loading || _saving)" OnClick="CancelAsync" />
+        </ClayToolbar>
+    </Toolbar>
+    <ChildContent>
+        @if (_message is not null)
+        {
+            <MudAlert Severity="Severity.Warning" Class="mb-2">@_message</MudAlert>
+        }
+        @if (_loaded)
+        {
+            <div class="location-form-fields">
+                <MudText Typo="Typo.body1">@_parentPath</MudText>
+                <ClayEditorFocusScope Label="Наименование расположения" Ready="@(!_loading && !_saving)">
+                    <ClayFieldChange Changed="@IsModified">
+                        <ClayTextBox @bind-Value="_name" Options="_nameOptions" />
+                    </ClayFieldChange>
+                </ClayEditorFocusScope>
+            </div>
+        }
+    </ChildContent>
+    <Footer>
+        @if (_model is not null)
+        {
+            <ClayChanged ChangedById="_model.ChangedBy" ChangedByName="@_model.ChangedByName"
+                         ChangedAt="_model.ChangedAt" ChangedByUrl="@ChangedByUrl" />
+        }
+    </Footer>
+</ClayEntityForm>

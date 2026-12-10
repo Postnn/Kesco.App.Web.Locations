@@ -1,4 +1,11 @@
 /* Специфика Locations. Общие стили Inventory/Locations подключаются из _content/Clayzor/css/clay.css. */
+.location-form-fields {
+    display: flex;
+    flex-direction: column;
+    gap: var(--clay-form-row-gap);
+    max-inline-size: 38rem;
+}
+
 .locations-search-tree-column,
 .locations-search-details-column {
     min-width: 0;

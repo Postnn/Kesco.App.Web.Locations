@@ -8,12 +8,20 @@
 <MudSnackbarProvider />
 
 <MudLayout>
-    <MudMainContent Class="pa-6 inventory-layout-content">
-        <div class="inventory-layout-actions">
-            <ClayFormActions Form="@ClayInventoryFormHelp.Find(Navigation.ToBaseRelativePath(Navigation.Uri))" />
-        </div>
+    <MudMainContent Class="pa-2 entity-form-main inventory-layout-content">
         <ClayErrorBar />
         <ClayDbReconnectOverlay />
-        @Body
+        <CascadingValue Name="EntityFormActions" Value="@EntityFormActions">
+            @Body
+        </CascadingValue>
     </MudMainContent>
 </MudLayout>
+
+@code {
+    private RenderFragment EntityFormActions => builder =>
+    {
+        builder.OpenComponent<ClayFormActions>(0);
+        builder.AddAttribute(1, nameof(ClayFormActions.Form), ClayInventoryFormHelp.Find(Navigation.ToBaseRelativePath(Navigation.Uri)));
+        builder.CloseComponent();
+    };
+}

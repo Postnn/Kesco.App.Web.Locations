@@ -2,6 +2,7 @@
 @page "/Locations/Search.aspx"
 @using Clayzor.Lib.Entities
 @using Clayzor.Lib.Entities.Locations
+@using Clayzor.Lib.Entities.TerritorialEntity
 @using Clayzor.Lib.Web.Controls.Components.Tree.Models
 
 <PageTitle>Расположения и розетки</PageTitle>
@@ -34,6 +35,10 @@
                                 @if (_tree?.HasActiveFilter == true)
                                 {
                                     <ClayButton Icon="@Icons.Material.Filled.Close" Text="Удалить фильтр" OnClick="ClearTreeFilterAsync" />
+                                }
+                                @if (_canUpdate)
+                                {
+                                    <ClayButton Icon="@Icons.Material.Filled.Add" Text="Новое расположение" OnClick="OpenRootLocationAsync" />
                                 }
                                 <ClayButton Icon="@Icons.Material.Filled.Refresh" Text="Обновить дерево" OnClick="ReloadTreeAsync" />
                             </div>
@@ -142,19 +147,33 @@
                             </ClayGrid>
                         }
                         <div class="locations-search-specifications">
-                            <ClayCheckbox State="@(location.WorkPlace == 1)" ReadOnly="true" Label="Рабочее место" />
-                            <ClayCheckbox State="@(location.WorkPlace == 5)" ReadOnly="true" Label="Гостевое рабочее место, посменная работа" />
-                            <ClayCheckbox State="@(location.WorkPlace == 2)" ReadOnly="true" Label="Номер гостиницы" />
-                            <ClayCheckbox State="@(location.WorkPlace == 4)" ReadOnly="true" Label="Склад оборудования" />
-                            <ClayCheckbox State="@(location.WorkPlace == 3)" ReadOnly="true" Label="В расположении может находиться оборудование" />
-                            <ClayCheckbox State="@(location.Office == 1)" ReadOnly="true" Label="Офис" />
-                            <ClayCheckbox State="@(location.Office == 3)" ReadOnly="true" Label="Расположение с отдельной серверной" />
+                            <ClayCheckbox State="@(location.WorkPlace == 1)" ReadOnly="@(!_canUpdate)" Label="Рабочее место"
+                                          OnToggle="@(() => ChangeWorkPlaceAsync(1))" />
+                            <ClayCheckbox State="@(location.WorkPlace == 5)" ReadOnly="@(!_canUpdate)" Label="Гостевое рабочее место, посменная работа"
+                                          OnToggle="@(() => ChangeWorkPlaceAsync(5))" />
+                            <ClayCheckbox State="@(location.WorkPlace == 2)" ReadOnly="@(!_canUpdate)" Label="Номер гостиницы"
+                                          OnToggle="@(() => ChangeWorkPlaceAsync(2))" />
+                            <ClayCheckbox State="@(location.WorkPlace == 4)" ReadOnly="@(!_canUpdate)" Label="Склад оборудования"
+                                          OnToggle="@(() => ChangeWorkPlaceAsync(4))" />
+                            <ClayCheckbox State="@(location.WorkPlace == 3)" ReadOnly="@(!_canUpdate)" Label="В расположении может находиться оборудование"
+                                          OnToggle="@(() => ChangeWorkPlaceAsync(3))" />
+                            <ClayCheckbox State="@(location.Office == 1)" ReadOnly="@(!_canUpdate)" Label="Офис"
+                                          OnToggle="@(() => ChangeOfficeAsync(ТипыОфисов.Офис))" />
+                            <ClayCheckbox State="@(location.Office == 3)" ReadOnly="@(!_canUpdate)" Label="Расположение с отдельной серверной"
+                                          OnToggle="@(() => ChangeOfficeAsync(ТипыОфисов.Отдельная_серверная))" />
                         </div>
                         @if (_printer is { NetworkName.Length: > 0 } printer)
                         {
                             <div>Ближайший принтер: @printer.NetworkName</div>
                         }
-                        <div>Территории: @(location.TerritoryName ?? (location.TerritoryId?.ToString() ?? string.Empty))</div>
+                        <ClaySelect TItem="TerritorialEntityLookup" TValue="int?"
+                                    DataSource="TerritorySource"
+                                    ValueSelector="@(item => (int?)item.Id)"
+                                    TextSelector="@(item => item.Name)"
+                                    Value="location.TerritoryId"
+                                    ValueChanged="OnTerritoryChangedAsync"
+                                    AdvancedSearch="SearchTerritoryAsync"
+                                    Options="_territoryOptions" />
                         <ClayGrid TEntity="LocationEmployeeRow" Options="_employeeOptions" Items="_employees.Rows" TotalCount="_employees.TotalCount"
                                   PageNumber="_employeeQuery.PageNumber" OnQueryChanged="LoadEmployeesAsync">
                             <ColumnDefs>

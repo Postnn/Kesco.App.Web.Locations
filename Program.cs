@@ -35,6 +35,8 @@ builder.Services.AddScoped(sp => new DbManager(
     sp.GetRequiredService<ISqlErrorHandler>(),
     impersonationIdentityResolver: () => ResolveWindowsIdentityAsync(sp)));
 builder.Services.AddScoped<ClayDbReconnectService>();
+builder.Services.AddScoped<Clayzor.Lib.Web.DBSelect.Locations.LocationTerritorySelectDataSource>();
+builder.Services.AddScoped<ClaySelectAdvancedSearchService>();
 var draftSettings = builder.Configuration.BindClayDraftSettings();
 builder.Services.AddSingleton(draftSettings);
 builder.Services.AddScoped<ClayDraftService>();
@@ -72,6 +74,8 @@ if (!app.Environment.IsDevelopment())
     app.UseExceptionHandler("/Error");
     app.UseHsts();
 }
+if (draftSettings.Enabled)
+    DraftKeyEndpoint.Map(app);
 app.UseStaticFiles();
 app.UseAntiforgery();
 app.UseAuthentication();

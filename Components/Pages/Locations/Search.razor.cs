@@ -1,21 +1,28 @@
 using System.Globalization;
+using Clayzor.Lib.Entities;
 using Clayzor.Lib.DALC;
 using Clayzor.Lib.Entities.Inventory;
 using Clayzor.Lib.Entities.Locations;
+using Clayzor.Lib.Entities.TerritorialEntity;
 using Clayzor.Lib.Entities.Tree;
 using Clayzor.Lib.Web.Controls.Components.Grid;
+using Clayzor.Lib.Web.Controls.Components;
 using Clayzor.Lib.Web.Controls.Components.Tree;
 using Clayzor.Lib.Web.Controls.Components.Tree.Models;
 using Clayzor.Lib.Web.Controls.Components.Tree.State;
+using Clayzor.Lib.Web.Controls.Components.Select;
 using Clayzor.Lib.Web.Controls.Services;
 using Clayzor.Lib.Web.Menu.Queries;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.JSInterop;
 using MudBlazor;
+using MudBlazor.Extensions;
+using MudBlazor.Extensions.Options;
 
 namespace Kesco.App.Web.Locations.Components.Pages.Locations;
 
-/// <summary>Рабочее место «Расположения и розетки»: дерево и read-only связанные секции.</summary>
+/// <summary>Рабочее место «Расположения и розетки»: дерево и связанные секции.</summary>
 public partial class Search : IAsyncDisposable, IClayTreeStateStore
 {
     private static readonly LocationGridPage<LocationSocketRow> EmptySockets = new([], 0);
@@ -35,6 +42,11 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     private readonly ClayGridOptions _employeeOptions = DetailOptions("location-employees", 100, "Сотрудники не найдены");
     private readonly ClayGridOptions _equipmentOptions = DetailOptions("location-equipment", 50, "На данном расположении нет оборудования", pagination: true);
     private readonly ClayGridOptions _personOptions = DetailOptions("location-persons", 100, " ");
+    private readonly ClaySelectOptions _territoryOptions = new()
+    {
+        Label = "Территории", AutoSelectSingle = true, AlwaysShowAdvancedSearch = true, AdvanceFocusOnSelection = true,
+    };
+    private readonly string _registrationId = Guid.NewGuid().ToString("N");
 
     private ClayTreeView? _tree;
     private ClayTreeOptions? _treeOptions;
@@ -53,6 +65,9 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     private long _generation;
     private bool _loading = true;
     private bool _disposed;
+    private bool _canUpdate;
+    private bool _refreshRegistered;
+    private DotNetObjectReference<Search>? _reference;
     private string? _message;
 
     /// <summary>Начальный код расположения или розетки.</summary>
@@ -71,6 +86,10 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     [Inject] private ClayFormWindowService Windows { get; set; } = null!;
     [Inject] private ILogger<LocationTreeSource> TreeLogger { get; set; } = null!;
     [Inject] private ILogger<Search> Logger { get; set; } = null!;
+    [Inject] private IDialogService DialogService { get; set; } = null!;
+    [Inject] private IJSRuntime JS { get; set; } = null!;
+    [Inject] private Clayzor.Lib.Web.DBSelect.Locations.LocationTerritorySelectDataSource TerritorySource { get; set; } = null!;
+    [Inject] private ClaySelectAdvancedSearchService AdvancedSearch { get; set; } = null!;
 
     /// <inheritdoc />
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -99,6 +118,8 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
                 return;
             }
             _viewState = await LocationSearchData.LoadViewStateAsync(Db, _clid, _lifetime.Token);
+            _canUpdate = (await LocationWriteData.ReadAccessAsync(Db, _lifetime.Token)).CanUpdate;
+            _territoryOptions.Disabled = !_canUpdate;
             var initialId = target.ResolveSocket
                 ? await LocationSearchData.ResolveSocketLocationAsync(Db, target.SocketId!.Value, _lifetime.Token)
                 : target.LocationId;
@@ -166,7 +187,89 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
             new() { SqlName = "ChangedAt", DisplayName = "Изменено", ColumnType = ColumnType.Date },
             new() { SqlName = "Closed", DisplayName = "Закрыто", ColumnType = ColumnType.Boolean },
         ],
+        CustomMenuItems = BuildTreeActions(),
     };
+
+    private IReadOnlyList<ClayTreeMenuItem> BuildTreeActions()
+    {
+        if (!_canUpdate) return [];
+        return
+        [
+            new() { Label = "Добавить дочернюю", Icon = Icons.Material.Filled.Add, OnExecute = OpenNewLocationAsync },
+            new() { Label = "Редактировать", Icon = Icons.Material.Filled.Edit, OnExecute = OpenLocationAsync },
+            new()
+            {
+                Label = "Закрыть / открыть", Icon = Icons.Material.Filled.Lock,
+                OnExecute = ToggleLocationClosedAsync,
+            },
+        ];
+    }
+
+    private Task OpenRootLocationAsync() => OpenNewLocationAsync(null);
+
+    private async Task OpenNewLocationAsync(ClayTreeNode? node)
+    {
+        var parentId = node?.RawId as int?;
+        await EnsureRefreshRegistrationAsync();
+        var route = $"Locations/LocationForm?id=0&parentid={parentId ?? 0}&treeviewid=locations-search";
+        if (!await Windows.OpenAsync(Navigation.ToAbsoluteUri(route).AbsoluteUri,
+                $"location-create:{parentId ?? 0}", _lifetime.Token))
+            _message = "Браузер заблокировал окно расположения.";
+    }
+
+    private async Task OpenLocationAsync(ClayTreeNode node)
+    {
+        if (node.RawId is not int id || id <= 0) return;
+        await EnsureRefreshRegistrationAsync();
+        if (!await Windows.OpenAsync(Navigation.ToAbsoluteUri($"Locations/LocationForm?id={id}&treeviewid=locations-search").AbsoluteUri,
+                $"location-form:{id}", _lifetime.Token))
+            _message = "Браузер заблокировал окно расположения.";
+    }
+
+    private async Task ToggleLocationClosedAsync(ClayTreeNode node)
+    {
+        if (node.RawId is not int id || id <= 0) return;
+        var closed = !NodeBool(node, "Closed");
+        const string title = "Изменение состояния расположения";
+        var dialog = await DialogService.ShowExAsync<ConfirmDialog>(title, new DialogParameters
+        {
+            { nameof(ConfirmDialog.Title), title },
+            { nameof(ConfirmDialog.Message), closed ? "Закрыть расположение?" : "Открыть расположение?" },
+            { nameof(ConfirmDialog.ConfirmText), closed ? "Закрыть" : "Открыть" },
+            { nameof(ConfirmDialog.CancelText), "Отмена" },
+        }, new DialogOptionsEx { DragMode = MudDialogDragMode.Simple });
+        var result = await dialog.Result;
+        if (result is null || result.Canceled) return;
+        try
+        {
+            await LocationWriteData.SetClosedAsync(Db, id, closed, _lifetime.Token);
+            await ReloadTreeAsync();
+        }
+        catch (LocationRuleException ex)
+        {
+            _message = ex.Message;
+        }
+        catch (Microsoft.Data.SqlClient.SqlException)
+        {
+            _message = "Не удалось изменить состояние расположения.";
+        }
+    }
+
+    private async Task EnsureRefreshRegistrationAsync()
+    {
+        if (_refreshRegistered || _disposed) return;
+        await JS.InvokeVoidAsync("clayFormWindow.registerRefresh", _lifetime.Token, _registrationId,
+            _reference ??= DotNetObjectReference.Create(this));
+        _refreshRegistered = true;
+    }
+
+    /// <summary>Обновляет дерево и сведения после сохранения дочерней формы.</summary>
+    [JSInvokable]
+    public Task RefreshFromChildAsync() => InvokeAsync(async () =>
+    {
+        await ReloadTreeAsync();
+        await InvokeAsync(StateHasChanged);
+    });
 
     private async Task SelectNodeAsync(ClayTreeNode node)
     {
@@ -292,6 +395,92 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
             _message = "Браузер заблокировал открытие карточки.";
     }
 
+    private async Task ChangeWorkPlaceAsync(int value)
+    {
+        if (_selected is null || !_canUpdate) return;
+        var next = (ТипыРабочихМест)(_selected.WorkPlace == value ? 0 : value);
+        try
+        {
+            await LocationWriteData.SetWorkPlaceAsync(Db, _selected.Id, next, _lifetime.Token);
+            _selected.WorkPlace = (int)next;
+            _message = null;
+        }
+        catch (LocationRuleException ex)
+        {
+            _message = ex.Message;
+        }
+        catch (Microsoft.Data.SqlClient.SqlException)
+        {
+            _message = "Не удалось изменить тип рабочего места.";
+        }
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task ChangeOfficeAsync(ТипыОфисов value)
+    {
+        if (_selected is null || !_canUpdate) return;
+        var next = _selected.Office == (int)value ? ТипыОфисов.Не_указано : value;
+        try
+        {
+            await LocationWriteData.SetOfficeAsync(Db, _selected.Id, next, _lifetime.Token);
+            _selected.Office = (int)next;
+            _message = null;
+        }
+        catch (LocationRuleException ex)
+        {
+            _message = ex.Message;
+        }
+        catch (Microsoft.Data.SqlClient.SqlException)
+        {
+            _message = "Не удалось изменить признак офиса.";
+        }
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task OnTerritoryChangedAsync(int? territoryId)
+    {
+        if (_selected is null || !_canUpdate) return;
+        var previous = _selected.TerritoryId;
+        try
+        {
+            await LocationWriteData.SetTerritoryAsync(Db, _selected.Id, territoryId, _lifetime.Token);
+            _selected.TerritoryId = territoryId;
+            _selected.TerritoryName = territoryId is null
+                ? null
+                : (await TerritorySource.GetByIdAsync(territoryId, _lifetime.Token))?.Name;
+            _message = null;
+        }
+        catch (LocationRuleException ex)
+        {
+            _selected.TerritoryId = previous;
+            _message = ex.Message;
+        }
+        catch (Microsoft.Data.SqlClient.SqlException)
+        {
+            _selected.TerritoryId = previous;
+            _message = "Не удалось изменить территорию расположения.";
+        }
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task<ClaySelectExternalResult<TerritorialEntityLookup, int?>?> SearchTerritoryAsync(
+        ClaySelectAdvancedSearchContext context)
+    {
+        if (_selected is null || !_canUpdate) return null;
+        var configured = Configuration["URI_area_search_tree"];
+        if (string.IsNullOrWhiteSpace(configured) ||
+            !Uri.TryCreate(Navigation.BaseUri, UriKind.Absolute, out var appBase) ||
+            !Uri.TryCreate(appBase, configured, out var url))
+        {
+            _message = "Адрес расширенного поиска территорий не настроен.";
+            return null;
+        }
+        var result = await AdvancedSearch.OpenAsync<TerritorialEntityLookup, int?>(url.AbsoluteUri, _lifetime.Token);
+        if (result?.Value is int id)
+            await OnTerritoryChangedAsync(id);
+        return result;
+    }
+
     private Task OpenTreeFilterAsync() => _tree?.OpenFilterDialogAsync() ?? Task.CompletedTask;
     private Task ClearTreeFilterAsync() => _tree?.ClearFilterAsync() ?? Task.CompletedTask;
 
@@ -321,6 +510,9 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
 
     private static int NodeInt(ClayTreeNode node, string key) => node.Raw.TryGetValue(key, out var value) && value is not null
         ? Convert.ToInt32(value, CultureInfo.InvariantCulture) : 0;
+
+    private static bool NodeBool(ClayTreeNode node, string key) => node.Raw.TryGetValue(key, out var value) &&
+        value is not null && Convert.ToBoolean(value, CultureInfo.InvariantCulture);
 
     private static string NodeTitle(ClayTreeNode node) => node.Raw.TryGetValue("LocationPath", out var path)
         ? path?.ToString() ?? node.Text : node.Text;
@@ -364,6 +556,12 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     {
         _disposed = true;
         await _lifetime.CancelAsync();
+        if (_reference is not null)
+        {
+            try { await JS.InvokeVoidAsync("clayFormWindow.unregisterRefresh", _registrationId); }
+            catch (JSDisconnectedException) { }
+            _reference.Dispose();
+        }
         _lifetime.Dispose();
     }
 }
