@@ -53,17 +53,17 @@
                                 <span class="@NodeClass(node)" title="@NodeTitle(node)" @onclick="@(() => _tree!.SelectNodeAsync(node))" @onclick:stopPropagation="true">
                                     @if (NodeInt(node, "Office") == 1)
                                     {
-                                        <MudIcon Icon="@Icons.Material.Filled.Home" Size="Size.Small" title="Офис" />
+                                        <img class="locations-tree-icon" src="@IconUrl("House.gif")" title="Офис" alt="Офис" />
                                     }
-                                    @if (NodeIcon(node) is { } icon)
+                                    @if (NodeIconUrl(node) is { } iconUrl)
                                     {
-                                        <MudIcon Icon="@icon" Size="Size.Small" />
+                                        <img class="@NodeIconClass(node)" src="@iconUrl" title="@NodeIconTitle(node)" alt="@NodeIconTitle(node)" />
                                     }
                                     <span class="clay-tree-node-text" data-clay-tree-caption>@node.Text</span>
                                     @if (NodeInt(node, "EmployeeCount") is > 0 and var employees)
                                     {
-                                        <MudIcon Icon="@(employees == 1 ? Icons.Material.Filled.Person : Icons.Material.Filled.Group)"
-                                                 Size="Size.Small" title="@($"Работающих сотрудников: {employees}")" />
+                                        <img class="locations-tree-icon" src="@IconUrl(employees == 1 ? "User.gif" : "Users.gif")"
+                                             title="@($"Работающих сотрудников: {employees}")" alt="@($"Работающих сотрудников: {employees}")" />
                                     }
                                 </span>
                             </NodeTemplate>

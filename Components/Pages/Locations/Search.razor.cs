@@ -627,14 +627,32 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     private static string NodeClass(ClayTreeNode node) => "locations-tree-node" +
         (node.Raw.TryGetValue("Closed", out var closed) && Convert.ToBoolean(closed) ? " locations-tree-node--closed" : "");
 
-    private static string? NodeIcon(ClayTreeNode node) => NodeInt(node, "WorkPlace") switch
+    private string? IconUrl(string fileName) => Navigation.ToAbsoluteUri($"styles/{fileName}").AbsoluteUri;
+
+    private string? NodeIconUrl(ClayTreeNode node) => NodeInt(node, "WorkPlace") switch
     {
-        1 => Icons.Material.Filled.Computer,
-        2 => Icons.Material.Filled.Hotel,
-        3 => Icons.Material.Filled.Build,
-        4 => Icons.Material.Filled.Storefront,
-        5 => Icons.Material.Filled.Groups,
-        _ => NodeInt(node, "Office") == 3 ? Icons.Material.Filled.Dns : null,
+        1 => IconUrl("InvWorkplace.gif"),
+        2 => IconUrl("Bed.gif"),
+        3 => IconUrl("service.gif"),
+        4 => IconUrl("Store.gif"),
+        5 => IconUrl("chat.png"),
+        _ => null,
+    };
+
+    private string NodeIconClass(ClayTreeNode node) => "locations-tree-icon" +
+        (NodeInt(node, "WorkPlace") == 1 && NodeInt(node, "OrganizedWorkplace") == 0
+            ? " locations-tree-icon--muted" : "");
+
+    private static string NodeIconTitle(ClayTreeNode node) => NodeInt(node, "WorkPlace") switch
+    {
+        1 => NodeInt(node, "OrganizedWorkplace") == 0
+            ? "Неорганизованное компьютеризированное рабочее место"
+            : "Компьютеризированное рабочее место",
+        2 => "Номер гостиницы",
+        3 => "В расположении может находиться оборудование",
+        4 => "Склад оборудования",
+        5 => "Гостевое рабочее место, посменная работа",
+        _ => "Расположение",
     };
 
     private static string ConnectedText(string connected) => string.IsNullOrWhiteSpace(connected) ? "" : $" ({connected})";

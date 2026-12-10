@@ -60,12 +60,27 @@
     cursor: pointer;
 }
 
-.locations-tree-node > .mud-icon-root {
-    flex: 0 0 auto;
-}
-
 .locations-tree-node--closed {
     color: var(--mud-palette-text-secondary);
+}
+
+.locations-tree-icon {
+    display: block;
+    flex: 0 0 18px;
+    inline-size: 18px;
+    block-size: 18px;
+    object-fit: contain;
+}
+
+.locations-tree-icon--muted {
+    opacity: 0.55;
+}
+
+:root[data-density="compact"] .locations-tree-icon,
+:root[data-density="extra-compact"] .locations-tree-icon {
+    flex-basis: 16px;
+    inline-size: 16px;
+    block-size: 16px;
 }
 
 @media (max-width: 959px) {
