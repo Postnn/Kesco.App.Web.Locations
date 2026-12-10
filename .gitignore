@@ -1,0 +1,13 @@
+bin/
+obj/
+*.user
+*.suo
+.vs/
+.vscode/
+*.nupkg
+.DS_Store
+Thumbs.db
+Desktop.ini
+DataProtectionKeys/
+logs/
+appsettings.Development.json

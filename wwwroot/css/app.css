@@ -1,0 +1,69 @@
+/* Специфика Locations. Общие стили Inventory/Locations подключаются из _content/Clayzor/css/clay.css. */
+.locations-search-tree-column,
+.locations-search-details-column {
+    min-width: 0;
+}
+
+.locations-search-details {
+    overflow-y: auto;
+    padding: 0 8px 8px;
+}
+
+.locations-search-heading {
+    display: flex;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.locations-search-details > .clay-grid {
+    flex: 0 0 auto;
+    margin-bottom: 8px;
+}
+
+.locations-search-specifications {
+    display: grid;
+    flex: 0 0 auto;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 12px;
+    margin-bottom: 8px;
+}
+
+.locations-search-connections {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.locations-tree-node {
+    display: inline-flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 3px;
+    min-width: 0;
+    cursor: pointer;
+}
+
+.locations-tree-node > .mud-icon-root {
+    flex: 0 0 auto;
+}
+
+.locations-tree-node--closed {
+    color: var(--mud-palette-text-secondary);
+}
+
+@media (max-width: 959px) {
+    .locations-search-details {
+        height: auto;
+        max-height: none;
+        overflow: visible;
+    }
+}
+
+@media (max-width: 600px) {
+    .locations-search-specifications {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
