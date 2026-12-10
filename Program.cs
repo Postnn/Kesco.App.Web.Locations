@@ -36,6 +36,7 @@ builder.Services.AddScoped(sp => new DbManager(
     impersonationIdentityResolver: () => ResolveWindowsIdentityAsync(sp)));
 builder.Services.AddScoped<ClayDbReconnectService>();
 builder.Services.AddScoped<Clayzor.Lib.Web.DBSelect.Locations.LocationTerritorySelectDataSource>();
+builder.Services.AddScoped<Clayzor.Lib.Web.DBSelect.Locations.LocationMoveSelectDataSource>();
 builder.Services.AddScoped<ClaySelectAdvancedSearchService>();
 var draftSettings = builder.Configuration.BindClayDraftSettings();
 builder.Services.AddSingleton(draftSettings);

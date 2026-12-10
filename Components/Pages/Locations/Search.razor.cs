@@ -6,6 +6,7 @@ using Clayzor.Lib.Entities.Locations;
 using Clayzor.Lib.Entities.TerritorialEntity;
 using Clayzor.Lib.Entities.Tree;
 using Clayzor.Lib.Web.Controls.Components.Grid;
+using Clayzor.Lib.Web.Controls.Components.Form;
 using Clayzor.Lib.Web.Controls.Components;
 using Clayzor.Lib.Web.Controls.Components.Tree;
 using Clayzor.Lib.Web.Controls.Components.Tree.Models;
@@ -46,6 +47,10 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     {
         Label = "Территории", AutoSelectSingle = true, AlwaysShowAdvancedSearch = true, AdvanceFocusOnSelection = true,
     };
+    private readonly ClayToolbarButtonOptions _chooseSocketOptions = new() { Text = "Выбрать", Icon = Icons.Material.Filled.Check };
+    private readonly ClayToolbarButtonOptions _editSocketOptions = new() { Text = "Изменить", Icon = Icons.Material.Filled.Edit };
+    private readonly ClayToolbarButtonOptions _deleteSocketOptions = new() { Text = "Удалить", Icon = Icons.Material.Filled.Delete };
+    private readonly ClayToolbarButtonOptions _cancelOptions = new() { Text = "Отмена", Icon = Icons.Material.Filled.Close };
     private readonly string _registrationId = Guid.NewGuid().ToString("N");
 
     private ClayTreeView? _tree;
@@ -67,6 +72,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     private bool _disposed;
     private bool _canUpdate;
     private bool _refreshRegistered;
+    private bool _returnAllowed;
     private DotNetObjectReference<Search>? _reference;
     private string? _message;
 
@@ -78,6 +84,14 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     [SupplyParameterFromQuery(Name = "socket")] public string? Socket { get; set; }
     /// <summary>Код клиентской настройки.</summary>
     [SupplyParameterFromQuery(Name = "CLID")] public string? ClientId { get; set; }
+    /// <summary>Режим одиночного возврата в вызывающий контрол.</summary>
+    [SupplyParameterFromQuery(Name = "return")] public string? ReturnMode { get; set; }
+    /// <summary>Ограничение рабочих мест для возврата расположения.</summary>
+    [SupplyParameterFromQuery(Name = "workplace")] public string? WorkPlaceQuery { get; set; }
+    /// <summary>Корреляция ожидающего общего окна выбора.</summary>
+    [SupplyParameterFromQuery(Name = "requestId")] public string? RequestId { get; set; }
+    /// <summary>Ожидаемый origin окна выбора.</summary>
+    [SupplyParameterFromQuery(Name = "returnOrigin")] public string? ReturnOrigin { get; set; }
 
     [Inject] private DbManager Db { get; set; } = null!;
     [Inject] private AuthenticationStateProvider Authentication { get; set; } = null!;
@@ -109,6 +123,13 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
                 _message = "Некорректный код клиентской настройки.";
                 return;
             }
+            if (ReturnMode is not null &&
+                (ReturnMode != "1" || !LocationSearchRoutes.IsLocalReturn(RequestId, ReturnOrigin, Navigation.BaseUri)))
+            {
+                _message = "Не подтверждён запрос окна выбора. Вернитесь в вызывающую форму.";
+                return;
+            }
+            _returnAllowed = ReturnMode is null || ReturnMode == "1";
             var identity = (await Authentication.GetAuthenticationStateAsync()).User.Identity;
             CurrentUser = await Employee.GetCurrentWithRolesAsync(Db,
                 identity?.IsAuthenticated == true ? identity.Name : null, _lifetime.Token);
@@ -192,6 +213,11 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
 
     private IReadOnlyList<ClayTreeMenuItem> BuildTreeActions()
     {
+        if (ReturnMode is not null)
+        {
+            if (!_returnAllowed || Socket == "1") return [];
+            return [new() { Label = "Выбрать значение", Icon = Icons.Material.Filled.Check, OnExecute = ReturnLocationAsync }];
+        }
         if (!_canUpdate) return [];
         return
         [
@@ -225,6 +251,87 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
                 $"location-form:{id}", _lifetime.Token))
             _message = "Браузер заблокировал окно расположения.";
     }
+
+    private async Task OpenNewSocketAsync()
+    {
+        if (_selected is null || !_canUpdate) return;
+        await EnsureRefreshRegistrationAsync();
+        var route = $"Locations/SocketForm?id=0&locationid={_selected.Id}&gridid=location-sockets";
+        if (!await Windows.OpenAsync(Navigation.ToAbsoluteUri(route).AbsoluteUri,
+                $"socket-create:{_selected.Id}", _lifetime.Token))
+            _message = "Браузер заблокировал окно розетки.";
+    }
+
+    private async Task OpenSocketAsync(LocationSocketRow row)
+    {
+        if (!_canUpdate) return;
+        await EnsureRefreshRegistrationAsync();
+        var route = $"Locations/SocketForm?id={row.Id}&locationid={_selected?.Id ?? 0}&gridid=location-sockets";
+        if (!await Windows.OpenAsync(Navigation.ToAbsoluteUri(route).AbsoluteUri,
+                $"socket-form:{row.Id}", _lifetime.Token))
+            _message = "Браузер заблокировал окно розетки.";
+    }
+
+    private async Task DeleteSocketAsync(LocationSocketRow row)
+    {
+        if (!_canUpdate) return;
+        const string title = "Удаление розетки";
+        var dialog = await DialogService.ShowExAsync<ConfirmDialog>(title, new DialogParameters
+        {
+            { nameof(ConfirmDialog.Title), title },
+            { nameof(ConfirmDialog.Message), $"Удалить розетку «{row.SocketName}»?" },
+            { nameof(ConfirmDialog.ConfirmText), "Удалить" },
+            { nameof(ConfirmDialog.CancelText), "Отмена" },
+        }, new DialogOptionsEx { DragMode = MudDialogDragMode.Simple });
+        var result = await dialog.Result;
+        if (result is null || result.Canceled) return;
+        try
+        {
+            await LocationSocketData.DeleteAsync(Db, row.Id, _lifetime.Token);
+            await ReloadTreeAsync();
+        }
+        catch (LocationRuleException ex)
+        {
+            _message = ex.Message;
+        }
+        catch (Microsoft.Data.SqlClient.SqlException)
+        {
+            _message = "Не удалось удалить розетку.";
+        }
+    }
+
+    private bool CanReturnSocket(LocationSocketRow row) => _returnAllowed && ReturnMode == "1" && Socket == "1" &&
+        row.PhoneId is null && row.NetworkId is null;
+
+    private async Task ReturnSocketAsync(LocationSocketRow row)
+    {
+        if (!CanReturnSocket(row) || !await LocationSocketData.CanChooseAsync(Db, row.Id, _lifetime.Token))
+        {
+            _message = "Подключённую розетку нельзя выбрать.";
+            return;
+        }
+        if (!await JS.InvokeAsync<bool>("claySelectAdvancedSearch.returnValue", _lifetime.Token, RequestId, row.Id))
+            _message = "Не удалось вернуть розетку в вызывающее окно.";
+    }
+
+    private async Task ReturnLocationAsync(ClayTreeNode node)
+    {
+        if (node.RawId is not int id || id <= 0 || !LocationSearchRoutes.CanReturnLocation(id, NodeInt(node, "WorkPlace"), WorkPlaceQuery))
+        {
+            _message = "Это расположение нельзя выбрать для текущего вызова.";
+            return;
+        }
+        var current = await LocationSearchData.ReadLocationAsync(Db, id, _lifetime.Token);
+        if (current is null || !LocationSearchRoutes.CanReturnLocation(current.Id, current.WorkPlace, WorkPlaceQuery))
+        {
+            _message = "Расположение больше недоступно для выбора.";
+            return;
+        }
+        if (!await JS.InvokeAsync<bool>("claySelectAdvancedSearch.returnValue", _lifetime.Token, RequestId, id))
+            _message = "Не удалось вернуть расположение в вызывающее окно.";
+    }
+
+    private async Task CloseAsync() => await JS.InvokeVoidAsync("clayModelEquipmentForm.close", _lifetime.Token);
 
     private async Task ToggleLocationClosedAsync(ClayTreeNode node)
     {

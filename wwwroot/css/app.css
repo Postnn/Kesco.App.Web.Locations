@@ -6,6 +6,13 @@
     max-inline-size: 38rem;
 }
 
+.location-socket-form-fields {
+    display: flex;
+    flex-direction: column;
+    gap: var(--clay-form-row-gap);
+    max-inline-size: 46rem;
+}
+
 .locations-search-tree-column,
 .locations-search-details-column {
     min-width: 0;

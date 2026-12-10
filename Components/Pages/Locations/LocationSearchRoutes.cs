@@ -1,4 +1,5 @@
 using System.Globalization;
+using Clayzor.Lib.Entities;
 
 namespace Kesco.App.Web.Locations.Components.Pages.Locations;
 
@@ -12,6 +13,21 @@ public sealed record LocationSearchTarget(int? LocationId, int? SocketId)
 /// <summary>Чистый разбор маршрута Search.</summary>
 public static class LocationSearchRoutes
 {
+    /// <summary>Разрешает callback только с действительным requestId и точным origin приложения.</summary>
+    public static bool IsLocalReturn(string? requestId, string? returnOrigin, string baseUrl) =>
+        Guid.TryParseExact(requestId, "N", out _) && Uri.TryCreate(baseUrl, UriKind.Absolute, out var origin) &&
+        string.Equals(returnOrigin, origin.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Проверяет legacy-ограничения возврата расположения по типу рабочего места.</summary>
+    public static bool CanReturnLocation(int id, int workPlace, string? condition)
+    {
+        if (id == (int)Расположения.На_руках || id == (int)Расположения.На_починку)
+            return false;
+        if (string.IsNullOrWhiteSpace(condition) || condition == "-1") return true;
+        return condition.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Any(token => int.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out var allowed) && allowed == workPlace);
+    }
+
     /// <summary>Разбирает id/idloc и socket=1 без принятия отрицательных или нулевых кодов.</summary>
     public static bool TryTarget(string? id, string? idloc, string? socket, out LocationSearchTarget target)
     {

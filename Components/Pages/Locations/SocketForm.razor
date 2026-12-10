@@ -1,0 +1,73 @@
+@page "/Locations/SocketForm"
+@page "/Locations/SocketForm.aspx"
+@using Clayzor.Lib.Entities.Inventory
+@using Clayzor.Lib.Entities.Locations
+
+<PageTitle>Редактирование розетки</PageTitle>
+<NavigationLock ConfirmExternalNavigation="@IsModified" />
+
+<ClayEntityForm Options="_formOptions" Loading="@(_loading || _saving)"
+                LoadingText="@(_saving ? "Сохранение розетки…" : "Загрузка розетки…")">
+    <Toolbar>
+        <ClayToolbar>
+            <ClayToolbarButton Options="_okOptions" Disabled="@(_loading || _saving || !_loaded)" OnClick="SaveAsync" />
+            <ClayToolbarButton Options="_refreshOptions" Disabled="@(_loading || _saving)" OnClick="LoadAsync" />
+            <ClayToolbarButton Options="_cancelOptions" Disabled="@(_loading || _saving)" OnClick="CancelAsync" />
+        </ClayToolbar>
+    </Toolbar>
+    <ChildContent>
+        @if (_message is not null)
+        {
+            <MudAlert Severity="Severity.Warning" Class="mb-2">@_message</MudAlert>
+        }
+        @if (_loaded)
+        {
+            <div class="location-socket-form-fields">
+                <ClayEditorFocusScope Label="Поля розетки" Ready="@(!_loading && !_saving)">
+                    <ClayFieldChange Changed="@(_draft.Name != _originalName)">
+                        <ClayTextBox @bind-Value="_draft.Name" Options="_nameOptions" />
+                    </ClayFieldChange>
+                    <ClayCheckbox State="_draft.IsActive" StateChanged="OnActiveChanged" Label="Работает" />
+                    <ClaySelect TItem="LocationLookup" TValue="int?"
+                                DataSource="MoveLocationSource"
+                                ValueSelector="@(item => (int?)item.Id)"
+                                TextSelector="@(item => item.Name)"
+                                Value="_draft.MoveLocationId"
+                                ValueChanged="OnMoveLocationChanged"
+                                AdvancedSearch="SearchLocationAsync"
+                                Options="_moveLocationOptions" />
+                    <div>
+                        <span>Подключено:</span>
+                        @if (_connection is not null)
+                        {
+                            <div class="locations-search-connections">
+                                @if (!string.IsNullOrWhiteSpace(_connection.PhoneNumber))
+                                {
+                                    <span>Тел: <a href="@CardUrl("URI_tel_form", _connection.PhoneId)" @onclick:preventDefault
+                                        @onclick="@(() => OpenCardAsync("URI_tel_form", _connection.PhoneId, "phone-form"))">@_connection.PhoneNumber</a>
+                                        @_connection.PhoneEmployee @ConnectedText(_connection.PhoneConnected)</span>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(_connection.NetworkNamePort))
+                                {
+                                    <span><a href="@CardUrl("URI_net_form", _connection.NetworkId)" @onclick:preventDefault
+                                        @onclick="@(() => OpenCardAsync("URI_net_form", _connection.NetworkId, "network-form"))">@_connection.NetworkNamePort</a>
+                                        @_connection.NetworkEmployee @ConnectedText(_connection.NetworkConnected)</span>
+                                }
+                            </div>
+                        }
+                    </div>
+                    <ClayFieldChange Changed="@(_draft.Notes != _originalNotes)">
+                        <ClayTextArea @bind-Value="_draft.Notes" Options="_notesOptions" />
+                    </ClayFieldChange>
+                </ClayEditorFocusScope>
+            </div>
+        }
+    </ChildContent>
+    <Footer>
+        @if (_original is not null)
+        {
+            <ClayChanged ChangedById="_original.ChangedBy" ChangedByName="@_original.ChangedByName"
+                         ChangedAt="_original.ChangedAt" ChangedByUrl="@ChangedByUrl" />
+        }
+    </Footer>
+</ClayEntityForm>

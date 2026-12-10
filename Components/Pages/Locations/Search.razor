@@ -83,7 +83,8 @@
                                          ChangedByUrl="@CardUrl("URI_user_form", location.ChangedBy)" />
                         </div>
                         <ClayGrid TEntity="LocationSocketRow" Options="_socketOptions" Items="_sockets.Rows" TotalCount="_sockets.TotalCount"
-                                  PageNumber="_socketQuery.PageNumber" OnQueryChanged="LoadSocketsAsync">
+                                  PageNumber="_socketQuery.PageNumber" OnQueryChanged="LoadSocketsAsync"
+                                  OnAdd="OpenNewSocketAsync" AddDisabled="@(!_canUpdate)">
                             <ColumnDefs>
                                 <ClayColumnDef ColumnId="1" SqlName="SocketName" DisplayName="Розетка" />
                                 <ClayColumnDef ColumnId="2" SqlName="IsActive" DisplayName="Работает" />
@@ -117,6 +118,17 @@
                                 <ClayColumn TEntity="LocationSocketRow" ColumnId="5" TextSelector="@(row => row.ChangedByName)" />
                                 <ClayColumn TEntity="LocationSocketRow" ColumnId="6"><CellTemplate><ClayLocalTime Value="context.Item.ChangedAt" /></CellTemplate></ClayColumn>
                             </Columns>
+                            <RowActions Context="row">
+                                @if (CanReturnSocket(row))
+                                {
+                                    <ClayToolbarButton Options="_chooseSocketOptions" OnClick="@(() => ReturnSocketAsync(row))" />
+                                }
+                                @if (_canUpdate)
+                                {
+                                    <ClayToolbarButton Options="_editSocketOptions" OnClick="@(() => OpenSocketAsync(row))" />
+                                    <ClayToolbarButton Options="_deleteSocketOptions" OnClick="@(() => DeleteSocketAsync(row))" />
+                                }
+                            </RowActions>
                         </ClayGrid>
                         @if (_network.TotalCount > 0)
                         {
@@ -213,5 +225,11 @@
                 </section>
             </MudItem>
         </MudGrid>
+    }
+    @if (ReturnMode is not null)
+    {
+        <ClayToolbar>
+            <ClayToolbarButton Options="_cancelOptions" OnClick="CloseAsync" />
+        </ClayToolbar>
     }
 </div>
