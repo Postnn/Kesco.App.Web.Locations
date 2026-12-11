@@ -62,6 +62,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     private Employee? CurrentUser { get; set; }
     private LocationGridPage<LocationSocketRow> _sockets = EmptySockets;
     private LocationGridPage<LocationNetworkRow> _network = EmptyNetwork;
+    private IReadOnlyDictionary<string, int> _connectedEquipment = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
     private LocationGridPage<LocationEmployeeRow> _employees = EmptyEmployees;
     private LocationGridPage<LocationEquipmentRow> _equipment = EmptyEquipment;
     private LocationGridPage<LocationPersonRow> _persons = EmptyPersons;
@@ -424,8 +425,19 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     private Task LoadSocketsAsync(ClayDataQuery query) => LoadAsync(_socketQuery, query, (id, order, page, size, ct) =>
         LocationSearchData.ReadSocketsAsync(Db, id, order, page, size, ct), value => _sockets = value);
 
-    private Task LoadNetworkAsync(ClayDataQuery query) => LoadAsync(_networkQuery, query, (id, order, page, size, ct) =>
-        LocationSearchData.ReadNetworkAsync(Db, id, order, page, size, ct), value => _network = value);
+    private async Task LoadNetworkAsync(ClayDataQuery query)
+    {
+        var generation = _generation;
+        await LoadAsync(_networkQuery, query, (id, order, page, size, ct) =>
+            LocationSearchData.ReadNetworkAsync(Db, id, order, page, size, ct), value => _network = value);
+        if (!IsCurrent(generation) || _selected is not { } selected) return;
+        var links = _network.TotalCount == 0
+            ? []
+            : await LocationSearchData.ReadConnectedEquipmentAsync(Db, selected.Id, _lifetime.Token);
+        if (!IsCurrent(generation) || _selected?.Id != selected.Id) return;
+        _connectedEquipment = links.GroupBy(link => LocationNetworkConnections.Key(link.NetworkId, link.NetworkName))
+            .ToDictionary(group => group.Key, group => group.First().EquipmentId, StringComparer.OrdinalIgnoreCase);
+    }
 
     private Task LoadEmployeesAsync(ClayDataQuery query) => LoadAsync(_employeeQuery, query, (id, order, page, size, ct) =>
         LocationSearchData.ReadEmployeesAsync(Db, id, order, page, size, ct), value => _employees = value);
@@ -441,9 +453,12 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
         Action<LocationGridPage<T>> assign)
     {
         if (_selected is null) return;
+        var generation = _generation;
+        var locationId = _selected.Id;
         CopyQuery(state, query);
         var order = state.BuildOrderBy(DefaultOrder<T>(), AllowedSort<T>());
-        var result = await loader(_selected.Id, order, Math.Max(1, state.PageNumber), Math.Clamp(state.PageSize, 1, 100), _lifetime.Token);
+        var result = await loader(locationId, order, Math.Max(1, state.PageNumber), Math.Clamp(state.PageSize, 1, 100), _lifetime.Token);
+        if (!IsCurrent(generation) || _selected?.Id != locationId) return;
         assign(result);
         state.TotalCount = result.TotalCount;
     }
@@ -500,6 +515,14 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
         }
         if (!await Windows.OpenAsync(url, $"{windowKey}:{id}", _lifetime.Token))
             _message = "Браузер заблокировал открытие карточки.";
+    }
+
+    private async Task OpenPrinterLocationAsync(int? id)
+    {
+        if (id is not > 0) return;
+        var url = Navigation.ToAbsoluteUri($"Locations/Search?id={id.Value}").AbsoluteUri;
+        if (!await Windows.OpenAsync(url, $"location-search:{id.Value}", _lifetime.Token))
+            _message = "Браузер заблокировал открытие расположения принтера.";
     }
 
     private async Task ChangeWorkPlaceAsync(int value)
@@ -610,6 +633,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
         _printer = null;
         _sockets = EmptySockets;
         _network = EmptyNetwork;
+        _connectedEquipment = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         _employees = EmptyEmployees;
         _equipment = EmptyEquipment;
         _persons = EmptyPersons;

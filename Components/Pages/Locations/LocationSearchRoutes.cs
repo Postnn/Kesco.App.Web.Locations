@@ -28,15 +28,21 @@ public static class LocationSearchRoutes
             .Any(token => int.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out var allowed) && allowed == workPlace);
     }
 
-    /// <summary>Разбирает id/idloc и socket=1 без принятия отрицательных или нулевых кодов.</summary>
+    /// <summary>Разбирает id/idloc и socket=1; явный id=0 открывает дерево без выбранного расположения.</summary>
     public static bool TryTarget(string? id, string? idloc, string? socket, out LocationSearchTarget target)
     {
         target = new(null, null);
         var hasId = !string.IsNullOrWhiteSpace(id);
         var value = hasId ? id : idloc;
         if (string.IsNullOrWhiteSpace(value)) return true;
-        if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) || parsed <= 0)
+        if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) || parsed < 0)
             return false;
+        if (parsed == 0)
+        {
+            if (socket == "1" && hasId) return false;
+            target = new(0, null);
+            return true;
+        }
         target = socket == "1" && hasId ? new(null, parsed) : new(parsed, null);
         return true;
     }
