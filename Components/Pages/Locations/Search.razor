@@ -38,7 +38,7 @@
                                 }
                                 @if (_canUpdate)
                                 {
-                                    <ClayButton Icon="@Icons.Material.Filled.Add" Text="Новое расположение" OnClick="OpenRootLocationAsync" />
+                                    <ClayButton Icon="@Icons.Material.Filled.Add" Text="Новое расположение" OnClick="OpenSelectedLocationAsync" />
                                 }
                                 <ClayButton Icon="@Icons.Material.Filled.Refresh" Text="Обновить дерево" OnClick="ReloadTreeAsync" />
                             </div>
@@ -57,7 +57,7 @@
                                     }
                                     @if (NodeIconUrl(node) is { } iconUrl)
                                     {
-                                        <img class="@NodeIconClass(node)" src="@iconUrl" title="@NodeIconTitle(node)" alt="@NodeIconTitle(node)" />
+                                        <img class="locations-tree-icon" src="@iconUrl" title="@NodeIconTitle(node)" alt="@NodeIconTitle(node)" />
                                     }
                                     <span class="clay-tree-node-text" data-clay-tree-caption>@node.Text</span>
                                     @if (NodeInt(node, "EmployeeCount") is > 0 and var employees)
@@ -82,9 +82,10 @@
                             <ClayChanged ChangedById="location.ChangedBy" ChangedByName="@location.ChangedByName" ChangedAt="location.ChangedAt"
                                          ChangedByUrl="@CardUrl("URI_user_form", location.ChangedBy)" />
                         </div>
-                        <ClayGrid TEntity="LocationSocketRow" Options="_socketOptions" Items="_sockets.Rows" TotalCount="_sockets.TotalCount"
+                        <div class="locations-search-sockets" @onkeydown="HandleInlineSocketKeyDown">
+                        <ClayGrid TEntity="LocationSocketRow" Options="_socketOptions" Items="SocketRows" TotalCount="_sockets.TotalCount"
                                   PageNumber="_socketQuery.PageNumber" OnQueryChanged="LoadSocketsAsync"
-                                  OnAdd="OpenNewSocketAsync" AddDisabled="@(!_canUpdate)">
+                                  OnAdd="AddInlineSocket" AddDisabled="@(!_canUpdate)">
                             <ColumnDefs>
                                 <ClayColumnDef ColumnId="1" SqlName="SocketName" DisplayName="Розетка" />
                                 <ClayColumnDef ColumnId="2" SqlName="IsActive" DisplayName="Работает" />
@@ -94,9 +95,42 @@
                                 <ClayColumnDef ColumnId="6" SqlName="ChangedAt" DisplayName="Изменено" />
                             </ColumnDefs>
                             <Columns>
-                                <ClayColumn TEntity="LocationSocketRow" ColumnId="1" TextSelector="@(row => row.SocketName)" />
-                                <ClayColumn TEntity="LocationSocketRow" ColumnId="2" TextSelector="@(row => row.IsActive ? "Да" : "Нет")" />
-                                <ClayColumn TEntity="LocationSocketRow" ColumnId="3" TextSelector="@(row => row.Notes)" />
+                                <ClayColumn TEntity="LocationSocketRow" ColumnId="1">
+                                    <CellTemplate>
+                                        @if (IsInlineSocket(context.Item))
+                                        {
+                                            <div id="inline-socket-name"><ClayTextBox @bind-Value="_inlineSocketDraft.Name" Options="_inlineSocketNameOptions" /></div>
+                                        }
+                                        else
+                                        {
+                                            @context.Item.SocketName
+                                        }
+                                    </CellTemplate>
+                                </ClayColumn>
+                                <ClayColumn TEntity="LocationSocketRow" ColumnId="2">
+                                    <CellTemplate>
+                                        @if (IsInlineSocket(context.Item))
+                                        {
+                                            <ClayCheckbox State="_inlineSocketDraft.IsActive" StateChanged="@((bool? value) => { _inlineSocketDraft.IsActive = value == true; })" />
+                                        }
+                                        else
+                                        {
+                                            @(context.Item.IsActive ? "Да" : "Нет")
+                                        }
+                                    </CellTemplate>
+                                </ClayColumn>
+                                <ClayColumn TEntity="LocationSocketRow" ColumnId="3">
+                                    <CellTemplate>
+                                        @if (IsInlineSocket(context.Item))
+                                        {
+                                            <ClayTextBox @bind-Value="_inlineSocketDraft.Notes" Options="_inlineSocketNotesOptions" />
+                                        }
+                                        else
+                                        {
+                                            @context.Item.Notes
+                                        }
+                                    </CellTemplate>
+                                </ClayColumn>
                                 <ClayColumn TEntity="LocationSocketRow" ColumnId="4">
                                     <CellTemplate>
                                         <div class="locations-search-connections">
@@ -129,17 +163,26 @@
                                 <ClayColumn TEntity="LocationSocketRow" ColumnId="6"><CellTemplate><ClayLocalTime Value="context.Item.ChangedAt" /></CellTemplate></ClayColumn>
                             </Columns>
                             <RowActions Context="row">
-                                @if (CanReturnSocket(row))
+                                @if (IsInlineSocket(row))
                                 {
-                                    <ClayToolbarButton Options="_chooseSocketOptions" OnClick="@(() => ReturnSocketAsync(row))" />
+                                    <ClayButton Icon="@Icons.Material.Filled.Check" Text="Сохранить" OnClick="SaveInlineSocketAsync" Disabled="_inlineSocketSaving" />
+                                    <ClayButton Icon="@Icons.Material.Filled.Close" Text="Отмена" OnClick="CancelInlineSocket" Disabled="_inlineSocketSaving" />
                                 }
-                                @if (_canUpdate)
+                                else
                                 {
-                                    <ClayToolbarButton Options="_editSocketOptions" OnClick="@(() => OpenSocketAsync(row))" />
-                                    <ClayToolbarButton Options="_deleteSocketOptions" OnClick="@(() => DeleteSocketAsync(row))" />
+                                    @if (CanReturnSocket(row))
+                                    {
+                                        <ClayToolbarButton Options="_chooseSocketOptions" OnClick="@(() => ReturnSocketAsync(row))" />
+                                    }
+                                    @if (_canUpdate)
+                                    {
+                                        <span data-socket-edit="@row.Id"><ClayToolbarButton Options="_editSocketOptions" OnClick="@(() => EditInlineSocket(row))" /></span>
+                                        <ClayToolbarButton Options="_deleteSocketOptions" OnClick="@(() => DeleteSocketAsync(row))" />
+                                    }
                                 }
                             </RowActions>
                         </ClayGrid>
+                        </div>
                         @if (_network.TotalCount > 0)
                         {
                             <ClayGrid TEntity="LocationNetworkRow" Options="_networkOptions" Items="_network.Rows" TotalCount="_network.TotalCount"

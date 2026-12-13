@@ -32,9 +32,14 @@
     gap: 8px;
 }
 
-.locations-search-details > .clay-grid {
+.locations-search-details > .clay-grid,
+.locations-search-sockets {
     flex: 0 0 auto;
     margin-bottom: 8px;
+}
+
+.locations-search-sockets > .clay-grid {
+    flex: 0 0 auto;
 }
 
 .locations-search-specifications {
@@ -55,7 +60,7 @@
     display: inline-flex;
     flex: 1 1 auto;
     align-items: center;
-    gap: 3px;
+    gap: 0;
     min-width: 0;
     cursor: pointer;
 }
@@ -66,21 +71,18 @@
 
 .locations-tree-icon {
     display: block;
-    flex: 0 0 18px;
-    inline-size: 18px;
-    block-size: 18px;
+    flex: 0 0 12px;
+    inline-size: 12px;
+    block-size: 12px;
+    margin-block-end: 2px;
     object-fit: contain;
-}
-
-.locations-tree-icon--muted {
-    opacity: 0.55;
 }
 
 :root[data-density="compact"] .locations-tree-icon,
 :root[data-density="extra-compact"] .locations-tree-icon {
-    flex-basis: 16px;
-    inline-size: 16px;
-    block-size: 16px;
+    flex-basis: 10px;
+    inline-size: 10px;
+    block-size: 10px;
 }
 
 @media (max-width: 959px) {

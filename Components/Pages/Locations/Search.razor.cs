@@ -57,6 +57,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     private ClayTreeOptions? _treeOptions;
     private LocationTreeSource? _source;
     private LocationDetails? _selected;
+    private ClayTreeNode? _currentNode;
     private LocationNearestPrinter? _printer;
     private LocationViewState? _viewState;
     private Employee? CurrentUser { get; set; }
@@ -109,7 +110,13 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     /// <inheritdoc />
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender) return;
+        if (!firstRender)
+        {
+            if (_currentNode is null && _selected is { } current)
+                _currentNode = _tree?.FindById(current.Id.ToString(CultureInfo.InvariantCulture));
+            await FocusInlineSocketAsync();
+            return;
+        }
         var generation = ++_generation;
         try
         {
@@ -182,7 +189,10 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     private ClayTreeOptions BuildTreeOptions() => new()
     {
         TreeId = "locations-search",
-        HierarchyMode = ClayTreeHierarchyMode.ParentKey,
+        HierarchyMode = ClayTreeHierarchyMode.NestedSet,
+        EnableDragDrop = _canUpdate && ReturnMode is null,
+        ReparentNodeAsync = ReparentLocationAsync,
+        ReorderNodeAsync = ReorderLocationAsync,
         Schema = new()
         {
             IdColumn = "Id", TextColumn = "Text", ParentColumn = "ParentId",
@@ -226,13 +236,57 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
             new() { Label = "Редактировать", Icon = Icons.Material.Filled.Edit, OnExecute = OpenLocationAsync },
             new()
             {
-                Label = "Закрыть / открыть", Icon = Icons.Material.Filled.Lock,
+                Label = "Закрыть", Icon = Icons.Material.Filled.Lock,
+                GetLabel = node => NodeBool(node, "Closed") ? "Открыть" : "Закрыть",
+                GetIcon = node => NodeBool(node, "Closed") ? Icons.Material.Filled.LockOpen : Icons.Material.Filled.Lock,
                 OnExecute = ToggleLocationClosedAsync,
             },
         ];
     }
 
-    private Task OpenRootLocationAsync() => OpenNewLocationAsync(null);
+    private async Task<bool> ReparentLocationAsync(ClayTreeNode node, ClayTreeNode? parent)
+    {
+        if (_total.HasValue)
+        {
+            _message = "Перед перемещением расположения удалите фильтр дерева.";
+            return false;
+        }
+        if (node.RawId is not int id || parent is not null && parent.RawId is not int)
+        {
+            _message = "Не удалось определить новое родительское расположение.";
+            return false;
+        }
+        try
+        {
+            return await LocationWriteData.ReparentAsync(Db, id, parent?.RawId as int?, _lifetime.Token);
+        }
+        catch (LocationRuleException ex)
+        {
+            _message = ex.Message;
+            return false;
+        }
+    }
+
+    private async Task<bool> ReorderLocationAsync(ClayTreeNode node, long newLeft)
+    {
+        if (_total.HasValue)
+        {
+            _message = "Перед изменением порядка удалите фильтр дерева.";
+            return false;
+        }
+        if (node.RawId is not int id) return false;
+        try
+        {
+            return await LocationWriteData.ReorderAsync(Db, id, newLeft, _lifetime.Token);
+        }
+        catch (LocationRuleException ex)
+        {
+            _message = ex.Message;
+            return false;
+        }
+    }
+
+    private Task OpenSelectedLocationAsync() => OpenNewLocationAsync(_currentNode);
 
     private async Task OpenNewLocationAsync(ClayTreeNode? node)
     {
@@ -253,29 +307,9 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
             _message = "Браузер заблокировал окно расположения.";
     }
 
-    private async Task OpenNewSocketAsync()
-    {
-        if (_selected is null || !_canUpdate) return;
-        await EnsureRefreshRegistrationAsync();
-        var route = $"Locations/SocketForm?id=0&locationid={_selected.Id}&gridid=location-sockets";
-        if (!await Windows.OpenAsync(Navigation.ToAbsoluteUri(route).AbsoluteUri,
-                $"socket-create:{_selected.Id}", _lifetime.Token))
-            _message = "Браузер заблокировал окно розетки.";
-    }
-
-    private async Task OpenSocketAsync(LocationSocketRow row)
-    {
-        if (!_canUpdate) return;
-        await EnsureRefreshRegistrationAsync();
-        var route = $"Locations/SocketForm?id={row.Id}&locationid={_selected?.Id ?? 0}&gridid=location-sockets";
-        if (!await Windows.OpenAsync(Navigation.ToAbsoluteUri(route).AbsoluteUri,
-                $"socket-form:{row.Id}", _lifetime.Token))
-            _message = "Браузер заблокировал окно розетки.";
-    }
-
     private async Task DeleteSocketAsync(LocationSocketRow row)
     {
-        if (!_canUpdate) return;
+        if (!CanEditInlineSocket()) return;
         const string title = "Удаление розетки";
         var dialog = await DialogService.ShowExAsync<ConfirmDialog>(title, new DialogParameters
         {
@@ -290,6 +324,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
         {
             await LocationSocketData.DeleteAsync(Db, row.Id, _lifetime.Token);
             await ReloadTreeAsync();
+            _inlineSocketFocusSelector = _sockets.TotalCount == 0 ? ".clay-grid-service-add" : "[data-socket-edit] button";
         }
         catch (LocationRuleException ex)
         {
@@ -381,7 +416,13 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
 
     private async Task SelectNodeAsync(ClayTreeNode node)
     {
+        if (_inlineSocketRow is not null)
+        {
+            _message = "Сначала сохраните или отмените редактирование розетки.";
+            return;
+        }
         if (node.RawId is not int id || id <= 0) return;
+        _currentNode = node;
         var generation = ++_generation;
         try
         {
@@ -422,8 +463,12 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
         await LoadPersonsAsync(NewQuery(_personQuery));
     }
 
-    private Task LoadSocketsAsync(ClayDataQuery query) => LoadAsync(_socketQuery, query, (id, order, page, size, ct) =>
-        LocationSearchData.ReadSocketsAsync(Db, id, order, page, size, ct), value => _sockets = value);
+    private async Task LoadSocketsAsync(ClayDataQuery query)
+    {
+        await LoadAsync(_socketQuery, query, (id, order, page, size, ct) =>
+            LocationSearchData.ReadSocketsAsync(Db, id, order, page, size, ct), value => _sockets = value);
+        _socketOptions.ShowAddButton = _canUpdate && _sockets.TotalCount == 0;
+    }
 
     private async Task LoadNetworkAsync(ClayDataQuery query)
     {
@@ -533,6 +578,8 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
         {
             await LocationWriteData.SetWorkPlaceAsync(Db, _selected.Id, next, _lifetime.Token);
             _selected.WorkPlace = (int)next;
+            if (_currentNode is not null)
+                _currentNode.SetRawValue(nameof(LocationDetails.WorkPlace), (int)next);
             _message = null;
         }
         catch (LocationRuleException ex)
@@ -554,6 +601,8 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
         {
             await LocationWriteData.SetOfficeAsync(Db, _selected.Id, next, _lifetime.Token);
             _selected.Office = (int)next;
+            if (_currentNode is not null)
+                _currentNode.SetRawValue(nameof(LocationDetails.Office), (int)next);
             _message = null;
         }
         catch (LocationRuleException ex)
@@ -617,11 +666,20 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     private async Task ReloadTreeAsync()
     {
         if (_tree is IClayTreeView tree) await tree.ReloadAsync();
-        if (_selected is { } selected) await LoadLocationAsync(selected.Id, ++_generation);
+        if (_selected is { } selected)
+        {
+            await LoadLocationAsync(selected.Id, ++_generation);
+            _currentNode = _tree?.FindById(selected.Id.ToString(CultureInfo.InvariantCulture));
+        }
     }
 
     private async Task ResetViewAsync()
     {
+        if (_inlineSocketRow is not null)
+        {
+            _message = "Сначала сохраните или отмените редактирование розетки.";
+            return;
+        }
         ResetDetails();
         _viewState = null;
         await LocationSearchData.SaveViewStateAsync(Db, _clid, new(null, null), _lifetime.Token);
@@ -630,6 +688,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     private void ResetDetails()
     {
         _selected = null;
+        _currentNode = null;
         _printer = null;
         _sockets = EmptySockets;
         _network = EmptyNetwork;
@@ -655,17 +714,13 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
 
     private string? NodeIconUrl(ClayTreeNode node) => NodeInt(node, "WorkPlace") switch
     {
-        1 => IconUrl("InvWorkplace.gif"),
+        1 => IconUrl(NodeInt(node, "OrganizedWorkplace") == 0 ? "NotebookGrayed.GIF" : "Notebook.GIF"),
         2 => IconUrl("Bed.gif"),
         3 => IconUrl("service.gif"),
         4 => IconUrl("Store.gif"),
         5 => IconUrl("chat.png"),
         _ => null,
     };
-
-    private string NodeIconClass(ClayTreeNode node) => "locations-tree-icon" +
-        (NodeInt(node, "WorkPlace") == 1 && NodeInt(node, "OrganizedWorkplace") == 0
-            ? " locations-tree-icon--muted" : "");
 
     private static string NodeIconTitle(ClayTreeNode node) => NodeInt(node, "WorkPlace") switch
     {
