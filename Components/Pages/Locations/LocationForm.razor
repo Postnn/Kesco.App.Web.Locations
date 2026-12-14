@@ -18,7 +18,7 @@
     <ChildContent>
         @if (_message is not null)
         {
-            <MudAlert Severity="Severity.Warning" Class="mb-2">@_message</MudAlert>
+            <MudAlert Severity="Severity.Warning" Class="mb-2" ShowCloseIcon="true" CloseIconClicked="@(() => _message = null)">@_message</MudAlert>
         }
         @if (_loaded)
         {

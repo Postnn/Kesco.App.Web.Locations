@@ -15,14 +15,12 @@
     }
     @if (_message is not null)
     {
-        <MudAlert Severity="Severity.Warning" Class="mb-2">@_message</MudAlert>
+        <MudAlert Severity="Severity.Warning" Class="mb-2" ShowCloseIcon="true" CloseIconClicked="@(() => _message = null)">@_message</MudAlert>
     }
     @if (_treeOptions is not null && _source is not null)
     {
-        <MudGrid Spacing="2" Class="type-equipment-layout locations-search-layout">
-            <MudItem xs="12" md="6" lg="4" xl="3" Class="type-equipment-types-column locations-search-tree-column">
-                <section class="type-equipment-types" aria-label="Расположения">
-                    <MudPaper Class="territorial-search-tree-panel" Elevation="1">
+        <ClayTreePanel TreeLabel="Расположения">
+            <Tree>
                         <div class="territorial-search-tree-actions">
                             <MudButton Variant="Variant.Text" OnClick="ResetViewAsync">Расположения</MudButton>
                             <div class="d-flex align-center clay-tree-external-toolbar">
@@ -51,7 +49,7 @@
                                       OnNodeClick="SelectNodeAsync">
                             <NodeTemplate Context="node">
                                 <span class="@NodeClass(node)" title="@NodeTitle(node)" @onclick="@(() => _tree!.SelectNodeAsync(node))" @onclick:stopPropagation="true">
-                                    @if (NodeInt(node, "Office") == 1)
+                                    @if ((ТипыОфисов)NodeInt(node, nameof(LocationDetails.Office)) == ТипыОфисов.Офис)
                                     {
                                         <img class="locations-tree-icon" src="@IconUrl("House.gif")" title="Офис" alt="Офис" />
                                     }
@@ -68,19 +66,16 @@
                                 </span>
                             </NodeTemplate>
                         </ClayTreeView>
-                    </MudPaper>
-                </section>
-            </MudItem>
-            <MudItem xs="12" md="6" lg="8" xl="9" Class="type-equipment-models-column locations-search-details-column">
+            </Tree>
+            <Details>
                 <section class="type-equipment-models locations-search-details" aria-label="Сведения о расположении">
                     @if (_selected is { } location)
                     {
+                        <div class="locations-search-details-content">
                         <div class="locations-search-heading">
                             <MudText Typo="Typo.h5" HtmlTag="h2" Class="clay-page-title mt-2 mb-3">
                                 @($"#{location.Id} {location.LocationPath}{(location.Closed ? " (закрыто)" : "")}")
                             </MudText>
-                            <ClayChanged ChangedById="location.ChangedBy" ChangedByName="@location.ChangedByName" ChangedAt="location.ChangedAt"
-                                         ChangedByUrl="@CardUrl("URI_user_form", location.ChangedBy)" />
                         </div>
                         <div class="locations-search-sockets" @onkeydown="HandleInlineSocketKeyDown">
                         <ClayGrid TEntity="LocationSocketRow" Options="_socketOptions" Items="SocketRows" TotalCount="_sockets.TotalCount"
@@ -176,7 +171,7 @@
                                     }
                                     @if (_canUpdate)
                                     {
-                                        <span data-socket-edit="@row.Id"><ClayButton Icon="@Icons.Material.Filled.Edit" Text="Изменить" OnClick="@(() => EditInlineSocket(row))" /></span>
+                                        <span data-socket-edit="@row.Id"><ClayButton Icon="@Icons.Material.Filled.Edit" Text="Изменить" OnClick="@(() => OpenSocketAsync(row))" /></span>
                                         <ClayButton Icon="@Icons.Material.Filled.Delete" Text="Удалить" OnClick="@(() => DeleteSocketAsync(row))" />
                                     }
                                 }
@@ -227,19 +222,19 @@
                             </ClayGrid>
                         }
                         <div class="locations-search-specifications">
-                            <ClayCheckbox State="@(location.WorkPlace == 1)" ReadOnly="@(!_canUpdate)" Label="Рабочее место"
-                                          OnToggle="@(() => ChangeWorkPlaceAsync(1))" />
-                            <ClayCheckbox State="@(location.WorkPlace == 5)" ReadOnly="@(!_canUpdate)" Label="Гостевое рабочее место, посменная работа"
-                                          OnToggle="@(() => ChangeWorkPlaceAsync(5))" />
-                            <ClayCheckbox State="@(location.WorkPlace == 2)" ReadOnly="@(!_canUpdate)" Label="Номер гостиницы"
-                                          OnToggle="@(() => ChangeWorkPlaceAsync(2))" />
-                            <ClayCheckbox State="@(location.WorkPlace == 4)" ReadOnly="@(!_canUpdate)" Label="Склад оборудования"
-                                          OnToggle="@(() => ChangeWorkPlaceAsync(4))" />
-                            <ClayCheckbox State="@(location.WorkPlace == 3)" ReadOnly="@(!_canUpdate)" Label="В расположении может находиться оборудование"
-                                          OnToggle="@(() => ChangeWorkPlaceAsync(3))" />
-                            <ClayCheckbox State="@(location.Office == 1)" ReadOnly="@(!_canUpdate)" Label="Офис"
+                            <ClayCheckbox State="@((ТипыРабочихМест)location.WorkPlace == ТипыРабочихМест.Компьютеризированное_рабочее_место)" ReadOnly="@(!_canUpdate)" Label="Рабочее место"
+                                          OnToggle="@(() => ChangeWorkPlaceAsync(ТипыРабочихМест.Компьютеризированное_рабочее_место))" />
+                            <ClayCheckbox State="@((ТипыРабочихМест)location.WorkPlace == ТипыРабочихМест.Гостевое_рабочее_место)" ReadOnly="@(!_canUpdate)" Label="Гостевое рабочее место, посменная работа"
+                                          OnToggle="@(() => ChangeWorkPlaceAsync(ТипыРабочихМест.Гостевое_рабочее_место))" />
+                            <ClayCheckbox State="@((ТипыРабочихМест)location.WorkPlace == ТипыРабочихМест.Номер_гостиницы)" ReadOnly="@(!_canUpdate)" Label="Номер гостиницы"
+                                          OnToggle="@(() => ChangeWorkPlaceAsync(ТипыРабочихМест.Номер_гостиницы))" />
+                            <ClayCheckbox State="@((ТипыРабочихМест)location.WorkPlace == ТипыРабочихМест.Склад_оборудования)" ReadOnly="@(!_canUpdate)" Label="Склад оборудования"
+                                          OnToggle="@(() => ChangeWorkPlaceAsync(ТипыРабочихМест.Склад_оборудования))" />
+                            <ClayCheckbox State="@((ТипыРабочихМест)location.WorkPlace == ТипыРабочихМест.Оборудование)" ReadOnly="@(!_canUpdate)" Label="В расположении может находиться оборудование"
+                                          OnToggle="@(() => ChangeWorkPlaceAsync(ТипыРабочихМест.Оборудование))" />
+                            <ClayCheckbox State="@((ТипыОфисов)location.Office == ТипыОфисов.Офис)" ReadOnly="@(!_canUpdate)" Label="Офис"
                                           OnToggle="@(() => ChangeOfficeAsync(ТипыОфисов.Офис))" />
-                            <ClayCheckbox State="@(location.Office == 3)" ReadOnly="@(!_canUpdate)" Label="Расположение с отдельной серверной"
+                            <ClayCheckbox State="@((ТипыОфисов)location.Office == ТипыОфисов.Отдельная_серверная)" ReadOnly="@(!_canUpdate)" Label="Расположение с отдельной серверной"
                                           OnToggle="@(() => ChangeOfficeAsync(ТипыОфисов.Отдельная_серверная))" />
                         </div>
                         @if (_printer is { NetworkName.Length: > 0 } printer)
@@ -258,14 +253,16 @@
                                 }
                             </div>
                         }
-                        <ClaySelect TItem="TerritorialEntityLookup" TValue="int?"
-                                    DataSource="TerritorySource"
-                                    ValueSelector="@(item => (int?)item.Id)"
-                                    TextSelector="@(item => item.Name)"
-                                    Value="location.TerritoryId"
-                                    ValueChanged="OnTerritoryChangedAsync"
-                                    AdvancedSearch="SearchTerritoryAsync"
-                                    Options="_territoryOptions" />
+                        <div class="locations-search-territory">
+                            <ClaySelect TItem="TerritorialEntityLookup" TValue="int?"
+                                        DataSource="TerritorySource"
+                                        ValueSelector="@(item => (int?)item.Id)"
+                                        TextSelector="@(item => item.Name)"
+                                        Value="location.TerritoryId"
+                                        ValueChanged="OnTerritoryChangedAsync"
+                                        AdvancedSearch="SearchTerritoryAsync"
+                                        Options="_territoryOptions" />
+                        </div>
                         <ClayGrid TEntity="LocationEmployeeRow" Options="_employeeOptions" Items="_employees.Rows" TotalCount="_employees.TotalCount"
                                   PageNumber="_employeeQuery.PageNumber" OnQueryChanged="LoadEmployeesAsync">
                             <ColumnDefs>
@@ -309,32 +306,44 @@
                                 <ClayColumn TEntity="LocationEquipmentRow" ColumnId="5" TextSelector="@(row => row.IsIt ? "ИТ" : "не ИТ")" />
                             </Columns>
                         </ClayGrid>
-                        <ClayGrid TEntity="LocationPersonRow" Options="_personOptions" Items="_persons.Rows" TotalCount="_persons.TotalCount"
-                                  PageNumber="_personQuery.PageNumber" OnQueryChanged="LoadPersonsAsync">
-                            <ColumnDefs><ClayColumnDef ColumnId="1" SqlName="Company" DisplayName="Расположение лиц" /></ColumnDefs>
-                            <Columns>
-                                <ClayColumn TEntity="LocationPersonRow" ColumnId="1">
-                                    <CellTemplate>
-                                        @if (CardUrl("URI_person_form", context.Item.Id) is { } personUrl)
-                                        {
-                                            <a href="@personUrl" @onclick:preventDefault @onclick="@(() => OpenCardAsync("URI_person_form", context.Item.Id, "person-form"))">@context.Item.Company</a>
-                                        }
-                                        else
-                                        {
-                                            @context.Item.Company
-                                        }
-                                    </CellTemplate>
-                                </ClayColumn>
-                            </Columns>
-                        </ClayGrid>
+                        @if (location.Office == (int)ТипыОфисов.Офис && _persons.TotalCount > 0)
+                        {
+                            <ClayGrid TEntity="LocationPersonRow" Options="_personOptions" Items="_persons.Rows" TotalCount="_persons.TotalCount"
+                                      PageNumber="_personQuery.PageNumber" OnQueryChanged="LoadPersonsAsync">
+                                <ColumnDefs><ClayColumnDef ColumnId="1" SqlName="Company" DisplayName="Расположение лиц" /></ColumnDefs>
+                                <Columns>
+                                    <ClayColumn TEntity="LocationPersonRow" ColumnId="1">
+                                        <CellTemplate>
+                                            @if (CardUrl("URI_person_form", context.Item.Id) is { } personUrl)
+                                            {
+                                                <a href="@personUrl" @onclick:preventDefault @onclick="@(() => OpenCardAsync("URI_person_form", context.Item.Id, "person-form"))">@context.Item.Company</a>
+                                            }
+                                            else
+                                            {
+                                                @context.Item.Company
+                                            }
+                                        </CellTemplate>
+                                    </ClayColumn>
+                                </Columns>
+                            </ClayGrid>
+                        }
+                        </div>
+                        <MudPaper Class="clay-entity-form-footer locations-search-details-footer" Elevation="0">
+                            <ClayChanged ChangedById="location.ChangedBy" ChangedByName="@location.ChangedByName" ChangedAt="location.ChangedAt"
+                                         ChangedByUrl="@CardUrl("URI_user_form", location.ChangedBy)" />
+                        </MudPaper>
                     }
                 </section>
-            </MudItem>
-        </MudGrid>
+            </Details>
+        </ClayTreePanel>
     }
     @if (ReturnMode is not null)
     {
         <ClayToolbar>
+            @if (ReturnMode == "1" && Socket is null)
+            {
+                <ClayToolbarButton Options="_selectLocationOptions" Disabled="@(_currentNode is null)" OnClick="ReturnSelectedLocationAsync" />
+            }
             <ClayToolbarButton Options="_cancelOptions" OnClick="CloseAsync" />
         </ClayToolbar>
     }

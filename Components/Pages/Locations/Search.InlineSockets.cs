@@ -16,91 +16,76 @@ public partial class Search
     };
     private readonly ClayTextBoxOptions _inlineSocketNotesOptions = new() { MaxLength = 100, Immediate = true };
     private LocationSocketRow? _inlineSocketRow;
-    private LocationSocketDetails? _inlineSocketOriginal;
     private LocationSocketDraft _inlineSocketDraft = new() { IsActive = true };
     private string? _inlineSocketFocusSelector;
-    private bool _inlineSocketIsNew;
     private bool _inlineSocketSaving;
 
     [Inject] private ISnackbar Snackbar { get; set; } = null!;
 
-    private IReadOnlyList<LocationSocketRow> SocketRows => _inlineSocketIsNew && _inlineSocketRow is not null
-        ? [_inlineSocketRow, .. _sockets.Rows]
+    private IReadOnlyList<LocationSocketRow> SocketRows => _inlineSocketRow is not null
+        ? [.. _sockets.Rows, _inlineSocketRow]
         : _sockets.Rows;
 
-    private bool IsInlineSocket(LocationSocketRow row) => _inlineSocketRow is not null &&
-        (_inlineSocketIsNew ? ReferenceEquals(row, _inlineSocketRow) : row.Id == _inlineSocketRow.Id);
+    private bool IsInlineSocket(LocationSocketRow row) => ReferenceEquals(row, _inlineSocketRow);
+
+    private bool IsInlineSocketModified => _inlineSocketRow is not null &&
+        (!string.IsNullOrEmpty(_inlineSocketDraft.Name) || !string.IsNullOrEmpty(_inlineSocketDraft.Notes) ||
+         !_inlineSocketDraft.IsActive);
 
     private Task AddInlineSocket()
     {
-        if (!CanEditInlineSocket() || _selected is null) return Task.CompletedTask;
-        _inlineSocketIsNew = true;
+        if (!_canUpdate || _inlineSocketRow is not null || _selected is null) return Task.CompletedTask;
         _socketOptions.ShowAddButton = false;
-        _inlineSocketOriginal = null;
         _inlineSocketRow = new LocationSocketRow { IsActive = true };
         _inlineSocketDraft = new LocationSocketDraft { LocationId = _selected.Id, IsActive = true };
         _inlineSocketFocusSelector = "#inline-socket-name input";
         return Task.CompletedTask;
     }
 
-    private async Task EditInlineSocket(LocationSocketRow row)
+    private async Task OpenSocketAsync(LocationSocketRow row)
     {
-        if (!CanEditInlineSocket()) return;
-        var original = await LocationSocketData.ReadSocketAsync(Db, row.Id, _lifetime.Token);
-        if (original is null)
-        {
-            _message = "Розетка не найдена. Обновите список.";
-            return;
-        }
-        _inlineSocketIsNew = false;
-        _inlineSocketOriginal = original;
-        _inlineSocketRow = row;
-        _inlineSocketDraft = new LocationSocketDraft
-        {
-            Id = original.Id, LocationId = original.LocationId, Name = original.Name,
-            IsActive = original.IsActive, Notes = original.Notes,
-        };
-        _inlineSocketFocusSelector = "#inline-socket-name input";
-    }
-
-    private bool CanEditInlineSocket()
-    {
-        if (!_canUpdate) return false;
-        if (_inlineSocketRow is null) return true;
-        _message = "Сначала сохраните или отмените редактирование розетки.";
-        return false;
+        if (!_canUpdate) return;
+        await EnsureRefreshRegistrationAsync();
+        var route = $"Locations/SocketForm?id={row.Id}&gridid=location-sockets";
+        if (!await Windows.OpenAsync(Navigation.ToAbsoluteUri(route).AbsoluteUri,
+                $"socket-form:{row.Id}", _lifetime.Token))
+            _message = "Браузер заблокировал окно розетки.";
     }
 
     private void CancelInlineSocket()
     {
         if (_inlineSocketSaving) return;
-        var id = _inlineSocketRow?.Id ?? 0;
+        DiscardInlineSocket();
+        _inlineSocketFocusSelector = ".clay-grid-service-add";
+    }
+
+    private void DiscardInlineSocket()
+    {
         _inlineSocketRow = null;
-        _inlineSocketOriginal = null;
-        _inlineSocketIsNew = false;
         _socketOptions.ShowAddButton = _canUpdate;
-        _inlineSocketFocusSelector = id > 0 ? $"[data-socket-edit='{id}'] button" : ".clay-grid-service-add";
+        _inlineSocketFocusSelector = null;
     }
 
     private async Task SaveInlineSocketAsync()
     {
         if (_inlineSocketRow is null || _inlineSocketSaving) return;
-        var id = _inlineSocketDraft.Id;
-        var continueAdding = _inlineSocketIsNew;
+        var inlineRow = _inlineSocketRow;
+        var locationId = _inlineSocketDraft.LocationId;
+        var generation = _generation;
         try
         {
             _inlineSocketDraft.Name = LocationSocketRules.NormalizeName(_inlineSocketDraft.Name);
             _inlineSocketSaving = true;
             _message = null;
-            id = await LocationSocketData.SaveAsync(Db, _inlineSocketOriginal, _inlineSocketDraft, _lifetime.Token);
-            _inlineSocketRow = null;
-            _inlineSocketOriginal = null;
-            _inlineSocketIsNew = false;
-            await LoadSocketsAsync(NewQuery(_socketQuery));
-            if (continueAdding)
-                AddInlineSocket();
-            else
-                _inlineSocketFocusSelector = $"[data-socket-edit='{id}'] button";
+            await LocationSocketData.SaveAsync(Db, null, _inlineSocketDraft, _lifetime.Token);
+            if (ReferenceEquals(_inlineSocketRow, inlineRow))
+                _inlineSocketRow = null;
+            if (generation == _generation && _selected?.Id == locationId)
+            {
+                await LoadSocketsAsync(NewQuery(_socketQuery));
+                if (_inlineSocketRow is null)
+                    AddInlineSocket();
+            }
             Snackbar.Add("Розетка сохранена.", Severity.Success);
         }
         catch (LocationRuleException ex)

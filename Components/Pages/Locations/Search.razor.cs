@@ -48,6 +48,10 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
         Label = "Территории", AutoSelectSingle = true, AlwaysShowAdvancedSearch = true, AdvanceFocusOnSelection = true,
     };
     private readonly ClayToolbarButtonOptions _cancelOptions = new() { Text = "Отмена", Icon = Icons.Material.Filled.Close };
+    private readonly ClayToolbarButtonOptions _selectLocationOptions = new()
+    {
+        Text = "Выбрать", Icon = Icons.Material.Filled.Check, Color = Color.Primary, Variant = Variant.Filled,
+    };
     private readonly string _registrationId = Guid.NewGuid().ToString("N");
 
     private ClayTreeView? _tree;
@@ -72,6 +76,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     private bool _canUpdate;
     private bool _refreshRegistered;
     private bool _returnAllowed;
+    private bool _restoringSocketSelection;
     private DotNetObjectReference<Search>? _reference;
     private string? _message;
 
@@ -306,7 +311,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
 
     private async Task DeleteSocketAsync(LocationSocketRow row)
     {
-        if (!CanEditInlineSocket()) return;
+        if (!_canUpdate) return;
         const string title = "Удаление розетки";
         var dialog = await DialogService.ShowExAsync<ConfirmDialog>(title, new DialogParameters
         {
@@ -346,6 +351,8 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
         if (!await JS.InvokeAsync<bool>("claySelectAdvancedSearch.returnValue", _lifetime.Token, RequestId, row.Id))
             _message = "Не удалось вернуть розетку в вызывающее окно.";
     }
+
+    private Task ReturnSelectedLocationAsync() => _currentNode is { } node ? ReturnLocationAsync(node) : Task.CompletedTask;
 
     private async Task ReturnLocationAsync(ClayTreeNode node)
     {
@@ -413,12 +420,36 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
 
     private async Task SelectNodeAsync(ClayTreeNode node)
     {
+        if (_restoringSocketSelection || node.RawId is not int id || id <= 0) return;
+        if (_currentNode?.RawId is int currentId && currentId == id) return;
         if (_inlineSocketRow is not null)
         {
-            _message = "Сначала сохраните или отмените редактирование розетки.";
-            return;
+            if (_inlineSocketSaving || IsInlineSocketModified)
+            {
+                await RestoreSocketSelectionAsync();
+                if (_inlineSocketSaving) return;
+                var dialog = await DialogService.ShowExAsync<ClayEditorCancelDialog>("Несохранённые изменения",
+                    new DialogParameters<ClayEditorCancelDialog>
+                    {
+                        { item => item.Message, "Сохранить новую розетку перед переходом на другое расположение?" },
+                        { item => item.CloseText, "Не сохранять и перейти" },
+                        { item => item.ResetText, "Сохранить" },
+                    }, new DialogOptionsEx { DragMode = MudDialogDragMode.Simple, MaxWidth = MaxWidth.Small });
+                if (await dialog.Result is not { Canceled: false, Data: ClayEditorCancelChoice choice } ||
+                    choice == ClayEditorCancelChoice.Continue)
+                    return;
+                if (choice == ClayEditorCancelChoice.ResetAndStay)
+                {
+                    await SaveInlineSocketAsync();
+                    return;
+                }
+                DiscardInlineSocket();
+                if (_tree is not null)
+                    await _tree.SelectNodeAsync(node);
+                return;
+            }
+            DiscardInlineSocket();
         }
-        if (node.RawId is not int id || id <= 0) return;
         _currentNode = node;
         var generation = ++_generation;
         try
@@ -431,6 +462,14 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
             Logger.LogError(ex, "Не удалось загрузить сведения выбранного расположения {LocationId}", id);
             if (generation == _generation) _message = "Не удалось загрузить сведения о расположении. Повторите попытку.";
         }
+    }
+
+    private async Task RestoreSocketSelectionAsync()
+    {
+        if (_currentNode is null || _tree is null) return;
+        _restoringSocketSelection = true;
+        try { await _tree.SelectNodeAsync(_currentNode); }
+        finally { _restoringSocketSelection = false; }
     }
 
     private async Task LoadLocationAsync(int id, long generation)
@@ -569,10 +608,10 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
             _message = "Браузер заблокировал открытие расположения принтера.";
     }
 
-    private async Task ChangeWorkPlaceAsync(int value)
+    private async Task ChangeWorkPlaceAsync(ТипыРабочихМест value)
     {
         if (_selected is null || !_canUpdate) return;
-        var next = (ТипыРабочихМест)(_selected.WorkPlace == value ? 0 : value);
+        var next = (ТипыРабочихМест)_selected.WorkPlace == value ? ТипыРабочихМест.Не_указано : value;
         try
         {
             await LocationWriteData.SetWorkPlaceAsync(Db, _selected.Id, next, _lifetime.Token);
@@ -674,11 +713,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
 
     private async Task ResetViewAsync()
     {
-        if (_inlineSocketRow is not null)
-        {
-            _message = "Сначала сохраните или отмените редактирование розетки.";
-            return;
-        }
+        DiscardInlineSocket();
         ResetDetails();
         _viewState = null;
         await LocationSearchData.SaveViewStateAsync(Db, _clid, new(null, null), _lifetime.Token);
@@ -711,25 +746,26 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
 
     private string? IconUrl(string fileName) => Navigation.ToAbsoluteUri($"styles/{fileName}").AbsoluteUri;
 
-    private string? NodeIconUrl(ClayTreeNode node) => NodeInt(node, "WorkPlace") switch
+    private string? NodeIconUrl(ClayTreeNode node) => (ТипыРабочихМест)NodeInt(node, "WorkPlace") switch
     {
-        1 => IconUrl(NodeInt(node, "OrganizedWorkplace") == 0 ? "NotebookGrayed.GIF" : "Notebook.GIF"),
-        2 => IconUrl("Bed.gif"),
-        3 => IconUrl("service.gif"),
-        4 => IconUrl("Store.gif"),
-        5 => IconUrl("chat.png"),
+        ТипыРабочихМест.Компьютеризированное_рабочее_место =>
+            IconUrl(NodeInt(node, "OrganizedWorkplace") == 0 ? "NotebookGrayed.GIF" : "Notebook.GIF"),
+        ТипыРабочихМест.Номер_гостиницы => IconUrl("Bed.gif"),
+        ТипыРабочихМест.Оборудование => IconUrl("service.gif"),
+        ТипыРабочихМест.Склад_оборудования => IconUrl("Store.gif"),
+        ТипыРабочихМест.Гостевое_рабочее_место => IconUrl("chat.png"),
         _ => null,
     };
 
-    private static string NodeIconTitle(ClayTreeNode node) => NodeInt(node, "WorkPlace") switch
+    private static string NodeIconTitle(ClayTreeNode node) => (ТипыРабочихМест)NodeInt(node, "WorkPlace") switch
     {
-        1 => NodeInt(node, "OrganizedWorkplace") == 0
+        ТипыРабочихМест.Компьютеризированное_рабочее_место => NodeInt(node, "OrganizedWorkplace") == 0
             ? "Неорганизованное компьютеризированное рабочее место"
             : "Компьютеризированное рабочее место",
-        2 => "Номер гостиницы",
-        3 => "В расположении может находиться оборудование",
-        4 => "Склад оборудования",
-        5 => "Гостевое рабочее место, посменная работа",
+        ТипыРабочихМест.Номер_гостиницы => "Номер гостиницы",
+        ТипыРабочихМест.Оборудование => "В расположении может находиться оборудование",
+        ТипыРабочихМест.Склад_оборудования => "Склад оборудования",
+        ТипыРабочихМест.Гостевое_рабочее_место => "Гостевое рабочее место, посменная работа",
         _ => "Расположение",
     };
 

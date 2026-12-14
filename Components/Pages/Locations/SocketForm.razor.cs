@@ -23,13 +23,20 @@ public partial class SocketForm : IAsyncDisposable
     private readonly ClayEntityFormOptions _formOptions = new() { Class = "location-socket-form", MaxWidth = "100%" };
     private readonly ClayTextBoxOptions _nameOptions = new()
     {
-        Label = "Розетка", Required = true, RequiredError = "Укажите наименование розетки", MaxLength = 10,
+        Label = "Розетка", LabelPlacement = ClayLabelPlacement.Left,
+        Required = true, RequiredError = "Укажите наименование розетки", MaxLength = 10,
     };
+    private readonly ClayFieldOptions _activeFieldOptions = new() { Label = "Работает", Placement = ClayLabelPlacement.Left };
     private readonly ClaySelectOptions _moveLocationOptions = new()
     {
-        Label = "Переместить в", AutoSelectSingle = true, AlwaysShowAdvancedSearch = true, AdvanceFocusOnSelection = true,
+        Label = "Переместить в", LabelPlacement = ClayLabelPlacement.Left,
+        AutoSelectSingle = true, AlwaysShowAdvancedSearch = true, AdvanceFocusOnSelection = true,
     };
-    private readonly ClayTextAreaOptions _notesOptions = new() { Label = "Примечание", MaxLength = 100, Lines = 3 };
+    private readonly ClayFieldOptions _connectionFieldOptions = new() { Label = "Подключено", Placement = ClayLabelPlacement.Left };
+    private readonly ClayTextAreaOptions _notesOptions = new()
+    {
+        Label = "Примечание", LabelPlacement = ClayLabelPlacement.Left, MaxLength = 100, Lines = 3,
+    };
     private readonly ClayToolbarButtonOptions _okOptions = new()
     {
         Text = "OK", Icon = Icons.Material.Filled.Check, Color = Color.Primary, Variant = Variant.Filled,

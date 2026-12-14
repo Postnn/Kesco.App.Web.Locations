@@ -18,7 +18,7 @@
     <ChildContent>
         @if (_message is not null)
         {
-            <MudAlert Severity="Severity.Warning" Class="mb-2">@_message</MudAlert>
+            <MudAlert Severity="Severity.Warning" Class="mb-2" ShowCloseIcon="true" CloseIconClicked="@(() => _message = null)">@_message</MudAlert>
         }
         @if (_loaded)
         {
@@ -27,17 +27,22 @@
                     <ClayFieldChange Changed="@(_draft.Name != _originalName)">
                         <ClayTextBox @bind-Value="_draft.Name" Options="_nameOptions" />
                     </ClayFieldChange>
-                    <ClayCheckbox State="_draft.IsActive" StateChanged="OnActiveChanged" Label="Работает" />
-                    <ClaySelect TItem="LocationLookup" TValue="int?"
-                                DataSource="MoveLocationSource"
-                                ValueSelector="@(item => (int?)item.Id)"
-                                TextSelector="@(item => item.Name)"
-                                Value="_draft.MoveLocationId"
-                                ValueChanged="OnMoveLocationChanged"
-                                AdvancedSearch="SearchLocationAsync"
-                                Options="_moveLocationOptions" />
-                    <div>
-                        <span>Подключено:</span>
+                    <ClayFieldChange Changed="@(_original?.IsActive != _draft.IsActive)">
+                        <ClayField Options="_activeFieldOptions">
+                            <ClayCheckbox State="_draft.IsActive" StateChanged="OnActiveChanged" />
+                        </ClayField>
+                    </ClayFieldChange>
+                    <ClayFieldChange Changed="@(_draft.MoveLocationId is not null)">
+                        <ClaySelect TItem="LocationLookup" TValue="int?"
+                                    DataSource="MoveLocationSource"
+                                    ValueSelector="@(item => (int?)item.Id)"
+                                    TextSelector="@(item => item.Name)"
+                                    Value="_draft.MoveLocationId"
+                                    ValueChanged="OnMoveLocationChanged"
+                                    AdvancedSearch="SearchLocationAsync"
+                                    Options="_moveLocationOptions" />
+                    </ClayFieldChange>
+                    <ClayField Options="_connectionFieldOptions">
                         @if (_connection is not null)
                         {
                             <div class="locations-search-connections">
@@ -55,7 +60,7 @@
                                 }
                             </div>
                         }
-                    </div>
+                    </ClayField>
                     <ClayFieldChange Changed="@(_draft.Notes != _originalNotes)">
                         <ClayTextArea @bind-Value="_draft.Notes" Options="_notesOptions" />
                     </ClayFieldChange>
