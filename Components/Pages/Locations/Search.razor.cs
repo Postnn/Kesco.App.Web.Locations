@@ -47,9 +47,6 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     {
         Label = "Территории", AutoSelectSingle = true, AlwaysShowAdvancedSearch = true, AdvanceFocusOnSelection = true,
     };
-    private readonly ClayToolbarButtonOptions _chooseSocketOptions = new() { Text = "Выбрать", Icon = Icons.Material.Filled.Check };
-    private readonly ClayToolbarButtonOptions _editSocketOptions = new() { Text = "Изменить", Icon = Icons.Material.Filled.Edit };
-    private readonly ClayToolbarButtonOptions _deleteSocketOptions = new() { Text = "Удалить", Icon = Icons.Material.Filled.Delete };
     private readonly ClayToolbarButtonOptions _cancelOptions = new() { Text = "Отмена", Icon = Icons.Material.Filled.Close };
     private readonly string _registrationId = Guid.NewGuid().ToString("N");
 

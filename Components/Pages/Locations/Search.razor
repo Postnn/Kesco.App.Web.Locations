@@ -172,12 +172,12 @@
                                 {
                                     @if (CanReturnSocket(row))
                                     {
-                                        <ClayToolbarButton Options="_chooseSocketOptions" OnClick="@(() => ReturnSocketAsync(row))" />
+                                        <ClayButton Icon="@Icons.Material.Filled.Check" Text="Выбрать" OnClick="@(() => ReturnSocketAsync(row))" />
                                     }
                                     @if (_canUpdate)
                                     {
-                                        <span data-socket-edit="@row.Id"><ClayToolbarButton Options="_editSocketOptions" OnClick="@(() => EditInlineSocket(row))" /></span>
-                                        <ClayToolbarButton Options="_deleteSocketOptions" OnClick="@(() => DeleteSocketAsync(row))" />
+                                        <span data-socket-edit="@row.Id"><ClayButton Icon="@Icons.Material.Filled.Edit" Text="Изменить" OnClick="@(() => EditInlineSocket(row))" /></span>
+                                        <ClayButton Icon="@Icons.Material.Filled.Delete" Text="Удалить" OnClick="@(() => DeleteSocketAsync(row))" />
                                     }
                                 }
                             </RowActions>
