@@ -443,6 +443,8 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
             _message = "Расположение не найдено.";
             return;
         }
+        if (string.IsNullOrWhiteSpace(location.LocationPath))
+            location.LocationPath = location.Name;
         _selected = location;
         _message = null;
         try
@@ -464,7 +466,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     {
         await LoadAsync(_socketQuery, query, (id, order, page, size, ct) =>
             LocationSearchData.ReadSocketsAsync(Db, id, order, page, size, ct), value => _sockets = value);
-        _socketOptions.ShowAddButton = _canUpdate && _sockets.TotalCount == 0;
+        _socketOptions.ShowAddButton = _canUpdate;
     }
 
     private async Task LoadNetworkAsync(ClayDataQuery query)

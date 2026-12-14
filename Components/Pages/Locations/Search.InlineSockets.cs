@@ -78,7 +78,7 @@ public partial class Search
         _inlineSocketRow = null;
         _inlineSocketOriginal = null;
         _inlineSocketIsNew = false;
-        _socketOptions.ShowAddButton = _canUpdate && _sockets.TotalCount == 0;
+        _socketOptions.ShowAddButton = _canUpdate;
         _inlineSocketFocusSelector = id > 0 ? $"[data-socket-edit='{id}'] button" : ".clay-grid-service-add";
     }
 
