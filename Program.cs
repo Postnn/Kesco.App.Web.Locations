@@ -33,7 +33,7 @@ builder.Services.AddScoped<ISqlErrorHandler>(sp => sp.GetRequiredService<ClayErr
 builder.Services.AddScoped(sp => new DbManager(
     claySettings.ConnectionString,
     sp.GetRequiredService<ISqlErrorHandler>(),
-    impersonationIdentityResolver: () => ResolveWindowsIdentityAsync(sp)));
+    impersonationIdentityResolver: () => ClaySqlWindowsIdentity.ResolveAsync(sp)));
 builder.Services.AddScoped<ClayDbReconnectService>();
 builder.Services.AddScoped<Clayzor.Lib.Web.DBSelect.Locations.LocationTerritorySelectDataSource>();
 builder.Services.AddScoped<Clayzor.Lib.Web.DBSelect.Locations.LocationMoveSelectDataSource>();
@@ -83,16 +83,3 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 app.Run();
-
-async Task<WindowsIdentity?> ResolveWindowsIdentityAsync(IServiceProvider services)
-{
-    if (!services.GetRequiredService<IConfiguration>().GetValue<bool>("Sql:UseWindowsImpersonation"))
-        return null;
-    if (services.GetRequiredService<IHttpContextAccessor>().HttpContext?.User.Identity
-        is WindowsIdentity { IsAuthenticated: true } httpIdentity)
-        return httpIdentity;
-    var authenticationState = await services.GetRequiredService<AuthenticationStateProvider>().GetAuthenticationStateAsync();
-    if (authenticationState.User.Identity is WindowsIdentity { IsAuthenticated: true } circuitIdentity)
-        return circuitIdentity;
-    throw new InvalidOperationException("Не удалось получить WindowsIdentity текущего пользователя для подключения к SQL Server.");
-}

@@ -13,11 +13,6 @@
     max-inline-size: 46rem;
 }
 
-.locations-search-tree-column,
-.locations-search-details-column {
-    min-width: 0;
-}
-
 .locations-search-details {
     overflow-y: auto;
     padding: 0 8px 8px;

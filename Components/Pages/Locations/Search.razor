@@ -19,59 +19,55 @@
     }
     @if (_treeOptions is not null && _source is not null)
     {
-        <MudGrid Spacing="2" Class="type-equipment-layout locations-search-layout">
-            <MudItem xs="12" md="6" lg="4" xl="3" Class="type-equipment-types-column locations-search-tree-column">
-                <section class="type-equipment-types" aria-label="Расположения">
-                    <MudPaper Class="territorial-search-tree-panel" Elevation="1">
-                        <div class="territorial-search-tree-actions">
-                            <MudButton Variant="Variant.Text" OnClick="ResetViewAsync">Расположения</MudButton>
-                            <div class="d-flex align-center clay-tree-external-toolbar">
-                                <ClayTreeQuickSearch Tree="_tree" />
-                                <MudBadge Content="@(_tree?.ActiveFilterCount ?? 0)" Visible="@(_tree?.ActiveFilterCount > 0)"
-                                          Color="Color.Primary" Overlap="true">
-                                    <ClayButton Icon="@Icons.Material.Filled.FilterList" Text="@(_tree?.FilterTooltip ?? "Фильтр")"
-                                                OnClick="OpenTreeFilterAsync" />
-                                </MudBadge>
-                                @if (_tree?.HasActiveFilter == true)
-                                {
-                                    <ClayButton Icon="@Icons.Material.Filled.Close" Text="Удалить фильтр" OnClick="ClearTreeFilterAsync" />
-                                }
-                                @if (_canUpdate)
-                                {
-                                    <ClayButton Icon="@Icons.Material.Filled.Add" Text="Новое расположение" OnClick="OpenSelectedLocationAsync" />
-                                }
-                                <ClayButton Icon="@Icons.Material.Filled.Refresh" Text="Обновить дерево" OnClick="ReloadTreeAsync" />
-                            </div>
-                        </div>
-                        @if (_total is int count)
+        <ClayTreePanel TreeLabel="Расположения">
+            <Tree>
+                <div class="territorial-search-tree-actions">
+                    <MudButton Variant="Variant.Text" OnClick="ResetViewAsync">Расположения</MudButton>
+                    <div class="d-flex align-center clay-tree-external-toolbar">
+                        <ClayTreeQuickSearch Tree="_tree" />
+                        <MudBadge Content="@(_tree?.ActiveFilterCount ?? 0)" Visible="@(_tree?.ActiveFilterCount > 0)"
+                                  Color="Color.Primary" Overlap="true">
+                            <ClayButton Icon="@Icons.Material.Filled.FilterList" Text="@(_tree?.FilterTooltip ?? "Фильтр")"
+                                        OnClick="OpenTreeFilterAsync" />
+                        </MudBadge>
+                        @if (_tree?.HasActiveFilter == true)
                         {
-                            <MudText Typo="Typo.body2" Class="territorial-search-tree-summary">@(count == 0 ? "Не найдено" : $"Найдено: {count}. Показано до 100 совпадений.")</MudText>
+                            <ClayButton Icon="@Icons.Material.Filled.Close" Text="Удалить фильтр" OnClick="ClearTreeFilterAsync" />
                         }
-                        <ClayTreeView CustomStateStore="this" @ref="_tree" Options="_treeOptions" DataSource="_source"
-                                      OnNodeClick="SelectNodeAsync">
-                            <NodeTemplate Context="node">
-                                <span class="@NodeClass(node)" title="@NodeTitle(node)" @onclick="@(() => _tree!.SelectNodeAsync(node))" @onclick:stopPropagation="true">
-                                    @if (NodeInt(node, "Office") == 1)
-                                    {
-                                        <img class="locations-tree-icon" src="@IconUrl("House.gif")" title="Офис" alt="Офис" />
-                                    }
-                                    @if (NodeIconUrl(node) is { } iconUrl)
-                                    {
-                                        <img class="locations-tree-icon" src="@iconUrl" title="@NodeIconTitle(node)" alt="@NodeIconTitle(node)" />
-                                    }
-                                    <span class="clay-tree-node-text" data-clay-tree-caption>@node.Text</span>
-                                    @if (NodeInt(node, "EmployeeCount") is > 0 and var employees)
-                                    {
-                                        <img class="locations-tree-icon" src="@IconUrl(employees == 1 ? "User.gif" : "Users.gif")"
-                                             title="@($"Работающих сотрудников: {employees}")" alt="@($"Работающих сотрудников: {employees}")" />
-                                    }
-                                </span>
-                            </NodeTemplate>
-                        </ClayTreeView>
-                    </MudPaper>
-                </section>
-            </MudItem>
-            <MudItem xs="12" md="6" lg="8" xl="9" Class="type-equipment-models-column locations-search-details-column">
+                        @if (_canUpdate)
+                        {
+                            <ClayButton Icon="@Icons.Material.Filled.Add" Text="Новое расположение" OnClick="OpenSelectedLocationAsync" />
+                        }
+                        <ClayButton Icon="@Icons.Material.Filled.Refresh" Text="Обновить дерево" OnClick="ReloadTreeAsync" />
+                    </div>
+                </div>
+                @if (_total is int count)
+                {
+                    <MudText Typo="Typo.body2" Class="territorial-search-tree-summary">@(count == 0 ? "Не найдено" : $"Найдено: {count}. Показано до 100 совпадений.")</MudText>
+                }
+                <ClayTreeView CustomStateStore="this" @ref="_tree" Options="_treeOptions" DataSource="_source"
+                              OnNodeClick="SelectNodeAsync">
+                    <NodeTemplate Context="node">
+                        <span class="@NodeClass(node)" title="@NodeTitle(node)" @onclick="@(() => _tree!.SelectNodeAsync(node))" @onclick:stopPropagation="true">
+                            @if (NodeInt(node, "Office") == 1)
+                            {
+                                <img class="locations-tree-icon" src="@IconUrl("House.gif")" title="Офис" alt="Офис" />
+                            }
+                            @if (NodeIconUrl(node) is { } iconUrl)
+                            {
+                                <img class="locations-tree-icon" src="@iconUrl" title="@NodeIconTitle(node)" alt="@NodeIconTitle(node)" />
+                            }
+                            <span class="clay-tree-node-text" data-clay-tree-caption>@node.Text</span>
+                            @if (NodeInt(node, "EmployeeCount") is > 0 and var employees)
+                            {
+                                <img class="locations-tree-icon" src="@IconUrl(employees == 1 ? "User.gif" : "Users.gif")"
+                                     title="@($"Работающих сотрудников: {employees}")" alt="@($"Работающих сотрудников: {employees}")" />
+                            }
+                        </span>
+                    </NodeTemplate>
+                </ClayTreeView>
+            </Tree>
+            <Details>
                 <section class="type-equipment-models locations-search-details" aria-label="Сведения о расположении">
                     @if (_selected is { } location)
                     {
@@ -329,8 +325,8 @@
                         </ClayGrid>
                     }
                 </section>
-            </MudItem>
-        </MudGrid>
+            </Details>
+        </ClayTreePanel>
     }
     @if (ReturnMode is not null)
     {
