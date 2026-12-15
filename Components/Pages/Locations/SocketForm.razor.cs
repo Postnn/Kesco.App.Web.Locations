@@ -41,6 +41,7 @@ public partial class SocketForm : IAsyncDisposable
     {
         Text = "OK", Icon = Icons.Material.Filled.Check, Color = Color.Primary, Variant = Variant.Filled,
     };
+    private readonly ClayToolbarButtonOptions _applyOptions = new() { Text = "Применить", Icon = Icons.Material.Filled.Save };
     private readonly ClayToolbarButtonOptions _refreshOptions = new() { Text = "Обновить", Icon = Icons.Material.Filled.Refresh };
     private readonly ClayToolbarButtonOptions _cancelOptions = new() { Text = "Отмена", Icon = Icons.Material.Filled.Close };
 
@@ -64,6 +65,7 @@ public partial class SocketForm : IAsyncDisposable
 
     [Inject] private DbManager Db { get; set; } = null!;
     [Inject] private IDialogService DialogService { get; set; } = null!;
+    [Inject] private ISnackbar Snackbar { get; set; } = null!;
     [Inject] private IConfiguration Configuration { get; set; } = null!;
     [Inject] private NavigationManager Navigation { get; set; } = null!;
     [Inject] private IJSRuntime JS { get; set; } = null!;
@@ -73,6 +75,7 @@ public partial class SocketForm : IAsyncDisposable
 
     private bool IsModified => _loaded && (_draft.Name != _originalName || _draft.Notes != _originalNotes ||
         _original?.IsActive != _draft.IsActive || _draft.MoveLocationId is not null);
+    private bool CanSave => IsModified && !_loading && !_saving && _loaded;
     private string? ChangedByUrl => _original?.ChangedBy is > 0
         ? InventoryMenuUrlBuilder.BuildCardLink("@URI_user_form", _original.ChangedBy.Value.ToString(CultureInfo.InvariantCulture),
             Configuration, Navigation.Uri).Href
@@ -134,7 +137,10 @@ public partial class SocketForm : IAsyncDisposable
     private void OnActiveChanged(bool? value) => _draft.IsActive = value == true;
     private void OnMoveLocationChanged(int? id) => _draft.MoveLocationId = id;
 
-    private async Task SaveAsync()
+    private Task SaveAsync() => SaveCoreAsync(true);
+    private Task ApplyAsync() => CanSave ? SaveCoreAsync(false) : Task.CompletedTask;
+
+    private async Task SaveCoreAsync(bool closeAfterSave)
     {
         if (_loading || _saving || !_loaded) return;
         try
@@ -142,9 +148,18 @@ public partial class SocketForm : IAsyncDisposable
             _draft.Name = LocationSocketRules.NormalizeName(_draft.Name);
             _saving = true;
             _message = null;
-            await LocationSocketData.SaveAsync(Db, _original, _draft, _lifetime.Token);
+            var id = await LocationSocketData.SaveAsync(Db, _original, _draft, _lifetime.Token);
             await JS.InvokeVoidAsync("clayModelEquipmentForm.refreshOpener", _lifetime.Token);
-            await JS.InvokeVoidAsync("clayModelEquipmentForm.close", _lifetime.Token);
+            if (closeAfterSave)
+            {
+                await JS.InvokeVoidAsync("clayModelEquipmentForm.close", _lifetime.Token);
+            }
+            else
+            {
+                Id = id;
+                await LoadAsync();
+                Snackbar.Add("Розетка сохранена.", Severity.Success);
+            }
         }
         catch (LocationRuleException ex)
         {
