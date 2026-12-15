@@ -1,3 +1,5 @@
+@page "/Search"
+@page "/Search.aspx"
 @page "/Locations/Search"
 @page "/Locations/Search.aspx"
 @using Clayzor.Lib.Entities
@@ -181,17 +183,17 @@
                         @if (_network.TotalCount > 0)
                         {
                             <ClayGrid TEntity="LocationNetworkRow" Options="_networkOptions" Items="_network.Rows" TotalCount="_network.TotalCount"
-                                      PageNumber="_networkQuery.PageNumber" OnQueryChanged="LoadNetworkAsync">
+                                      PageNumber="_networkQuery.PageNumber" OnQueryChanged="LoadNetworkAsync" DistinctValuesLoader="ReadNetworkValuesAsync">
                                 <ColumnDefs>
-                                    <ClayColumnDef ColumnId="1" SqlName="Id" DisplayName="ЛокальнаяСеть" />
-                                    <ClayColumnDef ColumnId="2" SqlName="Stack" DisplayName="Stack" />
-                                    <ClayColumnDef ColumnId="3" SqlName="Port" DisplayName="Порт" />
-                                    <ClayColumnDef ColumnId="4" SqlName="SocketName" DisplayName="Розетка" />
-                                    <ClayColumnDef ColumnId="5" SqlName="Connected" DisplayName="Подключено" />
-                                    <ClayColumnDef ColumnId="6" SqlName="Notes" DisplayName="Примечания" />
-                                    <ClayColumnDef ColumnId="7" SqlName="Employee" DisplayName="Сотрудник" />
-                                    <ClayColumnDef ColumnId="8" SqlName="ChangedByName" DisplayName="Изменил" />
-                                    <ClayColumnDef ColumnId="9" SqlName="ChangedAt" DisplayName="Изменено" />
+                                    <ClayColumnDef ColumnId="1" SqlName="Id" DisplayName="" />
+                                    <ClayColumnDef ColumnId="2" SqlName="Stack" DisplayName="Stack" Filterable="true" AllowValueFilter="true" />
+                                    <ClayColumnDef ColumnId="3" SqlName="Port" DisplayName="Порт" Filterable="true" AllowValueFilter="true" />
+                                    <ClayColumnDef ColumnId="4" SqlName="SocketName" DisplayName="Розетка" Filterable="true" AllowValueFilter="true" />
+                                    <ClayColumnDef ColumnId="5" SqlName="Connected" DisplayName="Подключено" Filterable="true" AllowValueFilter="true" />
+                                    <ClayColumnDef ColumnId="6" SqlName="Notes" DisplayName="Примечания" Filterable="true" AllowValueFilter="true" />
+                                    <ClayColumnDef ColumnId="7" SqlName="Employee" DisplayName="Сотрудник" Filterable="true" AllowValueFilter="true" />
+                                    <ClayColumnDef ColumnId="8" SqlName="ChangedByName" DisplayName="Изменил" Filterable="true" AllowValueFilter="true" />
+                                    <ClayColumnDef ColumnId="9" SqlName="ChangedAt" DisplayName="Изменено" Filterable="true" AllowValueFilter="true" />
                                 </ColumnDefs>
                                 <Columns>
                                     <ClayColumn TEntity="LocationNetworkRow" ColumnId="1"><CellTemplate><ClayButton Icon="@Icons.Material.Filled.Edit" Text="Перейти к локальной сети" OnClick="@(() => OpenCardAsync("URI_net_form", context.Item.Id, "network-form"))" /></CellTemplate></ClayColumn>
@@ -243,7 +245,7 @@
                                 Ближайший принтер:
                                 @if (printer.LocationId is > 0)
                                 {
-                                    <a href="@Navigation.ToAbsoluteUri($"Locations/Search?id={printer.LocationId}")"
+                                    <a href="@Navigation.ToAbsoluteUri($"Search?id={printer.LocationId}")"
                                        title="@($"Открыть расположение принтера {printer.LocationPath}")" @onclick:preventDefault
                                        @onclick="@(() => OpenPrinterLocationAsync(printer.LocationId))">@printer.NetworkName</a>
                                 }
@@ -264,11 +266,11 @@
                                         Options="_territoryOptions" />
                         </div>
                         <ClayGrid TEntity="LocationEmployeeRow" Options="_employeeOptions" Items="_employees.Rows" TotalCount="_employees.TotalCount"
-                                  PageNumber="_employeeQuery.PageNumber" OnQueryChanged="LoadEmployeesAsync">
+                                  PageNumber="_employeeQuery.PageNumber" OnQueryChanged="LoadEmployeesAsync" DistinctValuesLoader="ReadEmployeeValuesAsync">
                             <ColumnDefs>
-                                <ClayColumnDef ColumnId="1" SqlName="Employee" DisplayName="Сотрудник" />
-                                <ClayColumnDef ColumnId="2" SqlName="State" DisplayName="Состояние" />
-                                <ClayColumnDef ColumnId="3" SqlName="DefaultPrinter" DisplayName="Принтер по-умолчанию" />
+                                <ClayColumnDef ColumnId="1" SqlName="Employee" DisplayName="Сотрудник" Filterable="true" AllowValueFilter="true" />
+                                <ClayColumnDef ColumnId="2" SqlName="State" DisplayName="Состояние" Filterable="true" AllowValueFilter="true" />
+                                <ClayColumnDef ColumnId="3" SqlName="DefaultPrinter" DisplayName="Принтер по-умолчанию" Filterable="true" AllowValueFilter="true" />
                             </ColumnDefs>
                             <Columns>
                                 <ClayColumn TEntity="LocationEmployeeRow" ColumnId="1"><CellTemplate><a href="@CardUrl("URI_user_form", context.Item.Id)" @onclick:preventDefault @onclick="@(() => OpenCardAsync("URI_user_form", context.Item.Id, "employee-form"))">@context.Item.Employee</a></CellTemplate></ClayColumn>
@@ -277,7 +279,7 @@
                                     <CellTemplate>
                                         @if (context.Item.PrinterLocationId is > 0)
                                         {
-                                            <a href="@Navigation.ToAbsoluteUri($"Locations/Search?id={context.Item.PrinterLocationId}")"
+                                            <a href="@Navigation.ToAbsoluteUri($"Search?id={context.Item.PrinterLocationId}")"
                                                title="@($"Открыть расположение принтера {context.Item.PrinterLocationPath}")" @onclick:preventDefault
                                                @onclick="@(() => OpenPrinterLocationAsync(context.Item.PrinterLocationId))">@context.Item.DefaultPrinter</a>
                                         }
@@ -289,14 +291,14 @@
                                 </ClayColumn>
                             </Columns>
                         </ClayGrid>
-                        <ClayGrid TEntity="LocationEquipmentRow" Options="_equipmentOptions" Items="_equipment.Rows" TotalCount="_equipment.TotalCount"
-                                  PageNumber="_equipmentQuery.PageNumber" OnQueryChanged="LoadEquipmentAsync">
+                        <ClayGrid @ref="_equipmentGrid" TEntity="LocationEquipmentRow" Options="_equipmentOptions" Items="_equipment.Rows" TotalCount="_equipment.TotalCount"
+                                  PageNumber="_equipmentQuery.PageNumber" OnQueryChanged="LoadEquipmentAsync" DistinctValuesLoader="ReadEquipmentValuesAsync">
                             <ColumnDefs>
-                                <ClayColumnDef ColumnId="1" SqlName="Equipment" DisplayName="Оборудование" />
-                                <ClayColumnDef ColumnId="2" SqlName="NetworkName" DisplayName="Сетевое имя" />
-                                <ClayColumnDef ColumnId="3" SqlName="LocationNotes" DisplayName="Примечание в расположении" />
-                                <ClayColumnDef ColumnId="4" SqlName="Employee" DisplayName="Сотрудник" />
-                                <ClayColumnDef ColumnId="5" SqlName="IsIt" DisplayName="IT" />
+                                <ClayColumnDef ColumnId="1" SqlName="Equipment" DisplayName="Оборудование" Filterable="true" AllowValueFilter="true" />
+                                <ClayColumnDef ColumnId="2" SqlName="NetworkName" DisplayName="Сетевое имя" Filterable="true" AllowValueFilter="true" />
+                                <ClayColumnDef ColumnId="3" SqlName="LocationNotes" DisplayName="Примечание в расположении" Filterable="true" AllowValueFilter="true" />
+                                <ClayColumnDef ColumnId="4" SqlName="Employee" DisplayName="Сотрудник" Filterable="true" AllowValueFilter="true" />
+                                <ClayColumnDef ColumnId="5" SqlName="IsIt" DisplayName="IT" Filterable="true" AllowValueFilter="true" BoolTrueLabel="ИТ" BoolFalseLabel="не ИТ" />
                             </ColumnDefs>
                             <Columns>
                                 <ClayColumn TEntity="LocationEquipmentRow" ColumnId="1"><CellTemplate><a href="@CardUrl("URI_equipment_form", context.Item.Id)" @onclick:preventDefault @onclick="@(() => OpenCardAsync("URI_equipment_form", context.Item.Id, "equipment-form"))">@context.Item.Equipment</a></CellTemplate></ClayColumn>

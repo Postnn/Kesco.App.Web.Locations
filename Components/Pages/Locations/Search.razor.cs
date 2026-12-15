@@ -1,6 +1,8 @@
 using System.Globalization;
 using Clayzor.Lib.Entities;
 using Clayzor.Lib.DALC;
+using Clayzor.Lib.Web.Controls.Components.Filter;
+using Dapper;
 using Clayzor.Lib.Entities.Inventory;
 using Clayzor.Lib.Entities.Locations;
 using Clayzor.Lib.Entities.TerritorialEntity;
@@ -36,12 +38,23 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     private readonly ClayDataQuery _socketQuery = new() { PageSize = 100 };
     private readonly ClayDataQuery _networkQuery = new() { PageSize = 60 };
     private readonly ClayDataQuery _employeeQuery = new() { PageSize = 100 };
-    private readonly ClayDataQuery _equipmentQuery = new() { PageSize = 50 };
+    private readonly ClayFilterGroupNode _equipmentDefaultFilter = new()
+    {
+        Nodes = { new ValueFilter { Column = "IsIt", Values = [true] } },
+    };
+    private readonly ClayDataQuery _equipmentQuery = new()
+    {
+        PageSize = 50,
+        CompositeFilter = new ClayFilterGroupNode
+        {
+            Nodes = { new ValueFilter { Column = "IsIt", Values = [true] } },
+        },
+    };
     private readonly ClayDataQuery _personQuery = new() { PageSize = 100 };
     private readonly ClayGridOptions _socketOptions = DetailOptions("location-sockets", 100, "На данном расположении нет розеток");
-    private readonly ClayGridOptions _networkOptions = DetailOptions("location-network", 60, "Нет данных", pagination: true);
-    private readonly ClayGridOptions _employeeOptions = DetailOptions("location-employees", 100, "Сотрудники не найдены");
-    private readonly ClayGridOptions _equipmentOptions = DetailOptions("location-equipment", 50, "На данном расположении нет оборудования", pagination: true);
+    private readonly ClayGridOptions _networkOptions = DetailOptions("location-network", 60, "Нет данных", pagination: true, valueFilter: true);
+    private readonly ClayGridOptions _employeeOptions = DetailOptions("location-employees", 100, "Сотрудники не найдены", valueFilter: true);
+    private readonly ClayGridOptions _equipmentOptions = DetailOptions("location-equipment", 50, "На данном расположении нет оборудования", pagination: true, valueFilter: true);
     private readonly ClayGridOptions _personOptions = DetailOptions("location-persons", 100, " ");
     private readonly ClaySelectOptions _territoryOptions = new()
     {
@@ -68,6 +81,8 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     private LocationGridPage<LocationEmployeeRow> _employees = EmptyEmployees;
     private LocationGridPage<LocationEquipmentRow> _equipment = EmptyEquipment;
     private LocationGridPage<LocationPersonRow> _persons = EmptyPersons;
+    private ClayGrid<LocationEquipmentRow>? _equipmentGrid;
+    private bool _equipmentFilterDefaultPending = true;
     private int? _total;
     private int _clid;
     private long _generation;
@@ -116,6 +131,11 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
         {
             if (_currentNode is null && _selected is { } current)
                 _currentNode = _tree?.FindById(current.Id.ToString(CultureInfo.InvariantCulture));
+            if (_equipmentFilterDefaultPending && _equipmentGrid is not null)
+            {
+                _equipmentFilterDefaultPending = false;
+                _equipmentGrid.RestoreFilter(_equipmentDefaultFilter);
+            }
             await FocusInlineSocketAsync();
             return;
         }
@@ -294,7 +314,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     {
         var parentId = node?.RawId as int?;
         await EnsureRefreshRegistrationAsync();
-        var route = $"Locations/LocationForm?id=0&parentid={parentId ?? 0}&treeviewid=locations-search";
+        var route = $"LocationForm?id=0&parentid={parentId ?? 0}&treeviewid=locations-search";
         if (!await Windows.OpenAsync(Navigation.ToAbsoluteUri(route).AbsoluteUri,
                 $"location-create:{parentId ?? 0}", _lifetime.Token))
             _message = "Браузер заблокировал окно расположения.";
@@ -304,7 +324,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     {
         if (node.RawId is not int id || id <= 0) return;
         await EnsureRefreshRegistrationAsync();
-        if (!await Windows.OpenAsync(Navigation.ToAbsoluteUri($"Locations/LocationForm?id={id}&treeviewid=locations-search").AbsoluteUri,
+        if (!await Windows.OpenAsync(Navigation.ToAbsoluteUri($"LocationForm?id={id}&treeviewid=locations-search").AbsoluteUri,
                 $"location-form:{id}", _lifetime.Token))
             _message = "Браузер заблокировал окно расположения.";
     }
@@ -512,7 +532,11 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     {
         var generation = _generation;
         await LoadAsync(_networkQuery, query, (id, order, page, size, ct) =>
-            LocationSearchData.ReadNetworkAsync(Db, id, order, page, size, ct), value => _network = value);
+        {
+            var parameters = new DynamicParameters();
+            var where = ClayCompositeSqlBuilder.Build(query.CompositeFilter, parameters, AllowedSort<LocationNetworkRow>());
+            return LocationSearchData.ReadNetworkAsync(Db, id, order, page, size, where, parameters, ct);
+        }, value => _network = value);
         if (!IsCurrent(generation) || _selected is not { } selected) return;
         var links = _network.TotalCount == 0
             ? []
@@ -523,13 +547,70 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     }
 
     private Task LoadEmployeesAsync(ClayDataQuery query) => LoadAsync(_employeeQuery, query, (id, order, page, size, ct) =>
-        LocationSearchData.ReadEmployeesAsync(Db, id, order, page, size, ct), value => _employees = value);
+    {
+        var parameters = new DynamicParameters();
+        var where = ClayCompositeSqlBuilder.Build(query.CompositeFilter, parameters, AllowedSort<LocationEmployeeRow>());
+        return LocationSearchData.ReadEmployeesAsync(Db, id, order, page, size, where, parameters, ct);
+    }, value => _employees = value);
 
     private Task LoadEquipmentAsync(ClayDataQuery query) => LoadAsync(_equipmentQuery, query, (id, order, page, size, ct) =>
-        LocationSearchData.ReadEquipmentAsync(Db, id, order, page, size, ct), value => _equipment = value);
+    {
+        var parameters = new DynamicParameters();
+        var where = ClayCompositeSqlBuilder.Build(query.CompositeFilter, parameters, AllowedSort<LocationEquipmentRow>());
+        return LocationSearchData.ReadEquipmentAsync(Db, id, order, page, size, where, parameters, ct);
+    }, value => _equipment = value);
 
     private Task LoadPersonsAsync(ClayDataQuery query) => LoadAsync(_personQuery, query, (id, order, page, size, ct) =>
         LocationSearchData.ReadPersonsAsync(Db, id, order, page, size, ct), value => _persons = value);
+
+    private Task<DistinctValuesResult> ReadEmployeeValuesAsync(string column, ClayDataQuery query, int limit) =>
+        ReadDetailValuesAsync(column, query, limit, equipment: false);
+
+    private Task<DistinctValuesResult> ReadNetworkValuesAsync(string column, ClayDataQuery query, int limit) =>
+        ReadDetailValuesAsync(column, query, limit, equipment: false, network: true);
+
+    private Task<DistinctValuesResult> ReadEquipmentValuesAsync(string column, ClayDataQuery query, int limit) =>
+        ReadDetailValuesAsync(column, query, limit, equipment: true);
+
+    private async Task<DistinctValuesResult> ReadDetailValuesAsync(
+        string column, ClayDataQuery query, int limit, bool equipment, bool network = false)
+    {
+        if (_selected is null) return new DistinctValuesResult();
+        var parameters = new DynamicParameters();
+        var filter = WithoutColumn(query.CompositeFilter, column);
+        var where = network
+            ? ClayCompositeSqlBuilder.Build(filter, parameters, AllowedSort<LocationNetworkRow>())
+            : equipment
+                ? ClayCompositeSqlBuilder.Build(filter, parameters, AllowedSort<LocationEquipmentRow>())
+                : ClayCompositeSqlBuilder.Build(filter, parameters, AllowedSort<LocationEmployeeRow>());
+        var raw = network
+            ? await LocationSearchData.ReadNetworkDistinctValuesAsync(Db, _selected.Id, column, limit + 3, where, parameters, _lifetime.Token)
+            : equipment
+                ? await LocationSearchData.ReadEquipmentDistinctValuesAsync(Db, _selected.Id, column, limit + 3, where, parameters, _lifetime.Token)
+                : await LocationSearchData.ReadEmployeeDistinctValuesAsync(Db, _selected.Id, column, limit + 3, where, parameters, _lifetime.Token);
+        var values = raw.Where(value => value is not null && value is not "").ToArray();
+        var capped = values.Length > limit;
+        return new DistinctValuesResult
+        {
+            Values = capped ? [] : values,
+            Capped = capped,
+            HasBlanks = values.Length != raw.Count,
+            TotalDistinct = capped ? 0 : values.Length,
+        };
+    }
+
+    private static ClayFilterGroupNode? WithoutColumn(ClayFilterGroupNode? root, string column)
+    {
+        if (root is null) return null;
+        var nodes = root.Nodes.Select(node => node is ClayFilterGroupNode group ? WithoutColumn(group, column) : node)
+            .Where(node => node is not null && node switch
+            {
+                ColumnFilter condition => !string.Equals(condition.Column, column, StringComparison.OrdinalIgnoreCase),
+                ValueFilter value => !string.Equals(value.Column, column, StringComparison.OrdinalIgnoreCase),
+                _ => true,
+            }).ToList();
+        return nodes.Count == 0 ? null : new ClayFilterGroupNode { Logic = root.Logic, Nodes = nodes };
+    }
 
     private async Task LoadAsync<T>(ClayDataQuery state, ClayDataQuery query,
         Func<int, string, int, int, CancellationToken, Task<LocationGridPage<T>>> loader,
@@ -573,11 +654,12 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
         target.CompositeFilter = query.CompositeFilter;
     }
 
-    private static ClayGridOptions DetailOptions(string id, int size, string empty, bool pagination = false) => new()
+    private static ClayGridOptions DetailOptions(string id, int size, string empty, bool pagination = false, bool valueFilter = false) => new()
     {
         Id = id, PageSize = size, ShowToolbar = false, ShowHeader = true, ShowAddButton = false,
         ShowPagination = pagination, AutoHeight = true, EmptyText = empty, AllowColumnReorder = false,
-        ShowColumnSettings = false, EnableValueFilter = false, ColumnMenuMode = ColumnMenuMode.Hidden,
+        ShowColumnSettings = false, EnableValueFilter = valueFilter, ColumnMenuMode = ColumnMenuMode.Hidden,
+        FilterColumnTypes = new Dictionary<string, ColumnType> { ["IsIt"] = ColumnType.Boolean },
         Breakpoint = Breakpoint.None,
     };
 
@@ -603,7 +685,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     private async Task OpenPrinterLocationAsync(int? id)
     {
         if (id is not > 0) return;
-        var url = Navigation.ToAbsoluteUri($"Locations/Search?id={id.Value}").AbsoluteUri;
+        var url = Navigation.ToAbsoluteUri($"Search?id={id.Value}").AbsoluteUri;
         if (!await Windows.OpenAsync(url, $"location-search:{id.Value}", _lifetime.Token))
             _message = "Браузер заблокировал открытие расположения принтера.";
     }

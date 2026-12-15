@@ -46,7 +46,7 @@ public partial class Search
     {
         if (!_canUpdate) return;
         await EnsureRefreshRegistrationAsync();
-        var route = $"Locations/SocketForm?id={row.Id}&gridid=location-sockets";
+        var route = $"SocketForm?id={row.Id}&gridid=location-sockets";
         if (!await Windows.OpenAsync(Navigation.ToAbsoluteUri(route).AbsoluteUri,
                 $"socket-form:{row.Id}", _lifetime.Token))
             _message = "Браузер заблокировал окно розетки.";

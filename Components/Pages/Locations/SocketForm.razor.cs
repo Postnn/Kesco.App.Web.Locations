@@ -179,7 +179,7 @@ public partial class SocketForm : IAsyncDisposable
     private async Task<ClaySelectExternalResult<LocationLookup, int?>?> SearchLocationAsync(
         ClaySelectAdvancedSearchContext context)
     {
-        var url = Navigation.ToAbsoluteUri("Locations/Search?return=1&workplace=0,1,2,3,4,5").AbsoluteUri;
+        var url = Navigation.ToAbsoluteUri("Search?return=1&workplace=0,1,2,3,4,5").AbsoluteUri;
         return await AdvancedSearch.OpenAsync<LocationLookup, int?>(url, _lifetime.Token);
     }
 
