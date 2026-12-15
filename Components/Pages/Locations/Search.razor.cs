@@ -744,7 +744,9 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     private static string NodeClass(ClayTreeNode node) => "locations-tree-node" +
         (node.Raw.TryGetValue("Closed", out var closed) && Convert.ToBoolean(closed) ? " locations-tree-node--closed" : "");
 
-    private string? IconUrl(string fileName) => Navigation.ToAbsoluteUri($"styles/{fileName}").AbsoluteUri;
+    private string? IconUrl(string fileName) =>
+        InventoryMenuUrlBuilder.ResolveIcon(fileName, Configuration["URI_styles"])
+        ?? Navigation.ToAbsoluteUri($"styles/{fileName}").AbsoluteUri;
 
     private string? NodeIconUrl(ClayTreeNode node) => (ТипыРабочихМест)NodeInt(node, "WorkPlace") switch
     {
