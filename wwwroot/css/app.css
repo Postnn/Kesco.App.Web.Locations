@@ -1,4 +1,16 @@
 /* Специфика Locations. Общие стили Inventory/Locations подключаются из _content/Clayzor/css/clay.css. */
+/* Резервируем место для названия, ввода и всех действий, сохраняя ручную настройку разделителем. */
+@media (min-width: 651px) {
+    .locations-search-page > .clay-tree-panel-layout {
+        --clay-tree-pane-width: min(clamp(460px, 34%, 540px), calc(100% - var(--clay-tree-separator-width) - 240px));
+    }
+}
+
+.locations-search-page .clay-search-toolbar > .clay-tree-external-toolbar {
+    flex: 1 1 220px;
+    justify-content: flex-end;
+}
+
 .location-form-fields {
     display: flex;
     flex-direction: column;
