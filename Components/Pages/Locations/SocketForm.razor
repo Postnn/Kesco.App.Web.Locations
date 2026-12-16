@@ -8,7 +8,8 @@
 <PageTitle>Редактирование розетки</PageTitle>
 <NavigationLock ConfirmExternalNavigation="@IsModified" />
 
-<ClayEntityForm Options="_formOptions" Loading="@(_loading || _saving)"
+<ClayEntityForm Changed="@(_original is not null ? new ClayChangeInfo(_original.ChangedBy, _original.ChangedByName, _original.ChangedAt, ChangedByUrl) : null)"
+                Options="_formOptions" Loading="@(_loading || _saving)"
                 LoadingText="@(_saving ? "Сохранение розетки…" : "Загрузка розетки…")">
     <Toolbar>
         <ClayToolbar>
@@ -71,11 +72,4 @@
             </div>
         }
     </ChildContent>
-    <Footer>
-        @if (_original is not null)
-        {
-            <ClayChanged ChangedById="_original.ChangedBy" ChangedByName="@_original.ChangedByName"
-                         ChangedAt="_original.ChangedAt" ChangedByUrl="@ChangedByUrl" />
-        }
-    </Footer>
 </ClayEntityForm>
