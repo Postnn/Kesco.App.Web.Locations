@@ -793,14 +793,6 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
         }
     }
 
-    private async Task ResetViewAsync()
-    {
-        DiscardInlineSocket();
-        ResetDetails();
-        _viewState = null;
-        await LocationSearchData.SaveViewStateAsync(Db, _clid, new(null, null), _lifetime.Token);
-    }
-
     private void ResetDetails()
     {
         _selected = null;
