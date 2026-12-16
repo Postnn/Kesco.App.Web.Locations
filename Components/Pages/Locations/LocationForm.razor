@@ -8,7 +8,8 @@
 <PageTitle>@(_model is null ? "Добавление расположения" : "Редактирование расположения")</PageTitle>
 <NavigationLock ConfirmExternalNavigation="@IsModified" />
 
-<ClayEntityForm Options="_formOptions" Loading="@(_loading || _saving)"
+<ClayEntityForm Changed="@(_model is not null ? new ClayChangeInfo(_model.ChangedBy, _model.ChangedByName, _model.ChangedAt, ChangedByUrl) : null)"
+                Options="_formOptions" Loading="@(_loading || _saving)"
                 LoadingText="@(_saving ? "Сохранение расположения…" : "Загрузка расположения…")">
     <Toolbar>
         <ClayToolbar>
@@ -34,11 +35,4 @@
             </div>
         }
     </ChildContent>
-    <Footer>
-        @if (_model is not null)
-        {
-            <ClayChanged ChangedById="_model.ChangedBy" ChangedByName="@_model.ChangedByName"
-                         ChangedAt="_model.ChangedAt" ChangedByUrl="@ChangedByUrl" />
-        }
-    </Footer>
 </ClayEntityForm>
