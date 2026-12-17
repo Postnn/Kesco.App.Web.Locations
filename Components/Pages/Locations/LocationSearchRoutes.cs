@@ -1,3 +1,4 @@
+using Clayzor.Lib.Web.Controls.Services;
 using System.Globalization;
 using Clayzor.Lib.Entities;
 
@@ -13,10 +14,10 @@ public sealed record LocationSearchTarget(int? LocationId, int? SocketId)
 /// <summary>Чистый разбор маршрута Search.</summary>
 public static class LocationSearchRoutes
 {
-    /// <summary>Разрешает callback только с действительным requestId и точным origin приложения.</summary>
-    public static bool IsLocalReturn(string? requestId, string? returnOrigin, string baseUrl) =>
+    /// <summary>Проверяет идентификатор вызова и адрес возврата по настройкам ClaySelect.</summary>
+    public static bool IsAllowedReturn(string? requestId, string? returnOrigin, string baseUrl, IConfiguration config) =>
         Guid.TryParseExact(requestId, "N", out _) && Uri.TryCreate(baseUrl, UriKind.Absolute, out var origin) &&
-        string.Equals(returnOrigin, origin.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase);
+        ClayReturnOrigins.Allows(origin, returnOrigin, ClayReturnOrigins.For(config, "Locations"));
 
     /// <summary>Проверяет legacy-ограничения возврата расположения по типу рабочего места.</summary>
     public static bool CanReturnLocation(int id, int workPlace, string? condition)

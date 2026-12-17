@@ -154,7 +154,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
                 return;
             }
             if (ReturnMode is not null &&
-                (ReturnMode != "1" || !LocationSearchRoutes.IsLocalReturn(RequestId, ReturnOrigin, Navigation.BaseUri)))
+                (ReturnMode != "1" || !LocationSearchRoutes.IsAllowedReturn(RequestId, ReturnOrigin, Navigation.BaseUri, Configuration)))
             {
                 _message = "Не подтверждён запрос окна выбора. Вернитесь в вызывающую форму.";
                 return;
