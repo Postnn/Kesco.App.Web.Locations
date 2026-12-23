@@ -28,13 +28,18 @@ public partial class Search
 
     private bool IsInlineSocket(LocationSocketRow row) => ReferenceEquals(row, _inlineSocketRow);
 
+    private bool CanEditDraft(long version, LocationSocketDraft draft) =>
+        !_inlineSocketSaving && _canUpdate && PanelCurrent(version) && _inlineSocketRow is not null &&
+        ReferenceEquals(draft, _inlineSocketDraft) && _selected?.Id == draft.LocationId;
+
     private bool IsInlineSocketModified => _inlineSocketRow is not null &&
         (!string.IsNullOrEmpty(_inlineSocketDraft.Name) || !string.IsNullOrEmpty(_inlineSocketDraft.Notes) ||
          !_inlineSocketDraft.IsActive);
 
     private Task AddInlineSocket()
     {
-        if (!_canUpdate || _inlineSocketRow is not null || _selected is null) return Task.CompletedTask;
+        if (!_canUpdate || _inlineSocketRow is not null || _selected is null ||
+            !Available(_socketQuery)) return Task.CompletedTask;
         _socketOptions.ShowAddButton = false;
         _inlineSocketRow = new LocationSocketRow { IsActive = true };
         _inlineSocketDraft = new LocationSocketDraft { LocationId = _selected.Id, IsActive = true };
@@ -44,8 +49,10 @@ public partial class Search
 
     private async Task OpenSocketAsync(LocationSocketRow row)
     {
-        if (!_canUpdate) return;
+        if (!_canUpdate || !SocketCurrent(row)) return;
+        var generation = _generation;
         await EnsureRefreshRegistrationAsync();
+        if (!PanelCurrent(generation) || !SocketCurrent(row)) return;
         var route = $"SocketForm?id={row.Id}&gridid=location-sockets";
         if (!await Windows.OpenAsync(Navigation.ToAbsoluteUri(route).AbsoluteUri,
                 $"socket-form:{row.Id}", _lifetime.Token))
@@ -68,38 +75,47 @@ public partial class Search
 
     private async Task SaveInlineSocketAsync()
     {
-        if (_inlineSocketRow is null || _inlineSocketSaving) return;
+        if (_inlineSocketRow is null || _inlineSocketSaving || !_canUpdate ||
+            !PanelCurrent(_detailsGeneration) || _selected?.Id != _inlineSocketDraft.LocationId) return;
         var inlineRow = _inlineSocketRow;
         var locationId = _inlineSocketDraft.LocationId;
         var generation = _generation;
         try
         {
-            _inlineSocketDraft.Name = LocationSocketRules.NormalizeName(_inlineSocketDraft.Name);
+            var snapshot = new LocationSocketDraft
+            {
+                LocationId = locationId,
+                Name = LocationSocketRules.NormalizeName(_inlineSocketDraft.Name),
+                Notes = _inlineSocketDraft.Notes,
+                IsActive = _inlineSocketDraft.IsActive
+            };
             _inlineSocketSaving = true;
+            _inlineSocketNameOptions.Disabled = _inlineSocketNotesOptions.Disabled = true;
             _message = null;
-            await LocationSocketData.SaveAsync(Db, null, _inlineSocketDraft, _lifetime.Token);
+            await LocationSocketData.SaveAsync(Db, null, snapshot, _lifetime.Token);
             if (ReferenceEquals(_inlineSocketRow, inlineRow))
                 _inlineSocketRow = null;
             if (generation == _generation && _selected?.Id == locationId)
             {
                 await LoadSocketsAsync(NewQuery(_socketQuery));
-                if (_inlineSocketRow is null)
-                    AddInlineSocket();
+                if (_inlineSocketRow is null && PanelCurrent(generation))
+                    await AddInlineSocket();
             }
             Snackbar.Add("Розетка сохранена.", Severity.Success);
         }
         catch (LocationRuleException ex)
         {
-            _message = ex.Message;
+            if (PanelCurrent(generation)) _message = ex.Message;
         }
         catch (SqlException)
         {
-            _message = "Не удалось сохранить розетку. Проверьте сведения об ошибке SQL.";
+            if (PanelCurrent(generation)) _message = "Не удалось сохранить розетку. Проверьте сведения об ошибке SQL.";
         }
         finally
         {
             _inlineSocketSaving = false;
-            await InvokeAsync(StateHasChanged);
+            _inlineSocketNameOptions.Disabled = _inlineSocketNotesOptions.Disabled = false;
+            if (!_disposed) await InvokeAsync(StateHasChanged);
         }
     }
 

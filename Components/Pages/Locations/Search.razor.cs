@@ -35,13 +35,11 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     private static readonly LocationGridPage<LocationPersonRow> EmptyPersons = new([], 0);
 
     private readonly CancellationTokenSource _lifetime = new();
+    private readonly Dictionary<ClayDataQuery, CancellationTokenSource> _reads = new();
+    private long _detailsGeneration;
     private readonly ClayDataQuery _socketQuery = new() { PageSize = 100 };
     private readonly ClayDataQuery _networkQuery = new() { PageSize = 60 };
     private readonly ClayDataQuery _employeeQuery = new() { PageSize = 100 };
-    private readonly ClayFilterGroupNode _equipmentDefaultFilter = new()
-    {
-        Nodes = { new ValueFilter { Column = "IsIt", Values = [true] } },
-    };
     private readonly ClayDataQuery _equipmentQuery = new()
     {
         PageSize = 50,
@@ -82,7 +80,6 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     private LocationGridPage<LocationEquipmentRow> _equipment = EmptyEquipment;
     private LocationGridPage<LocationPersonRow> _persons = EmptyPersons;
     private ClayGrid<LocationEquipmentRow>? _equipmentGrid;
-    private bool _equipmentFilterDefaultPending = true;
     private int? _total;
     private int _clid;
     private long _generation;
@@ -131,11 +128,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
         {
             if (_currentNode is null && _selected is { } current)
                 _currentNode = _tree?.FindById(current.Id.ToString(CultureInfo.InvariantCulture));
-            if (_equipmentFilterDefaultPending && _equipmentGrid is not null)
-            {
-                _equipmentFilterDefaultPending = false;
-                _equipmentGrid.RestoreFilter(_equipmentDefaultFilter);
-            }
+            await RestoreGridsAsync(_detailsGeneration);
             await FocusInlineSocketAsync();
             return;
         }
@@ -190,6 +183,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
             if (initialId is > 0)
             {
                 _viewState = new(initialId, initialId);
+                _requestedId = initialId.Value;
                 await LoadLocationAsync(initialId.Value, generation);
             }
         }
@@ -331,7 +325,8 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
 
     private async Task DeleteSocketAsync(LocationSocketRow row)
     {
-        if (!_canUpdate) return;
+        if (!_canUpdate || !SocketCurrent(row)) return;
+        var generation = _generation;
         const string title = "Удаление розетки";
         var dialog = await DialogService.ShowExAsync<ConfirmDialog>(title, new DialogParameters
         {
@@ -341,10 +336,11 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
             { nameof(ConfirmDialog.CancelText), "Отмена" },
         }, new DialogOptionsEx { DragMode = MudDialogDragMode.Simple });
         var result = await dialog.Result;
-        if (result is null || result.Canceled) return;
+        if (result is null || result.Canceled || !PanelCurrent(generation) || !_canUpdate || !SocketCurrent(row)) return;
         try
         {
             await LocationSocketData.DeleteAsync(Db, row.Id, _lifetime.Token);
+            if (!PanelCurrent(generation)) return;
             await ReloadTreeAsync();
             _inlineSocketFocusSelector = _sockets.TotalCount == 0 ? ".clay-grid-service-add" : "[data-socket-edit] button";
         }
@@ -363,7 +359,11 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
 
     private async Task ReturnSocketAsync(LocationSocketRow row)
     {
-        if (!CanReturnSocket(row) || !await LocationSocketData.CanChooseAsync(Db, row.Id, _lifetime.Token))
+        if (!CanReturnSocket(row) || !SocketCurrent(row)) return;
+        var generation = _generation;
+        var allowed = await LocationSocketData.CanChooseAsync(Db, row.Id, _lifetime.Token);
+        if (!PanelCurrent(generation) || !SocketCurrent(row)) return;
+        if (!allowed)
         {
             _message = "Подключённую розетку нельзя выбрать.";
             return;
@@ -372,23 +372,57 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
             _message = "Не удалось вернуть розетку в вызывающее окно.";
     }
 
-    private Task ReturnSelectedLocationAsync() => _currentNode is { } node ? ReturnLocationAsync(node) : Task.CompletedTask;
+    private long? _returning;
+    private bool _returned;
 
-    private async Task ReturnLocationAsync(ClayTreeNode node)
+    private Task ReturnSelectedLocationAsync(long generation)
     {
-        if (node.RawId is not int id || id <= 0 || !LocationSearchRoutes.CanReturnLocation(id, NodeInt(node, "WorkPlace"), WorkPlaceQuery))
+        // При восстановлении из URL дерево может завершить выделение после отрисовки панели.
+        var node = _selected is { } location && PanelCurrent(generation)
+            ? _tree?.FindById(location.Id.ToString(CultureInfo.InvariantCulture)) : null;
+        return node is null ? Task.CompletedTask : ReturnLocationAsync(node, generation, true);
+    }
+
+    // Контекстное меню адресовано конкретному узлу, который может отличаться от выделенного.
+    private Task ReturnLocationAsync(ClayTreeNode node) => ReturnLocationAsync(node, _generation, false);
+
+    private async Task ReturnLocationAsync(ClayTreeNode node, long generation, bool currentSelection)
+    {
+        if (node.RawId is not int id || id <= 0) return;
+        bool Current() => IsCurrent(generation) && !_changingLocation && !_returned &&
+            (!currentSelection || (PanelCurrent(generation) && _selected?.Id == id &&
+                _tree is IClayTreeView tree && tree.SelectedIds.Contains(node.Id)));
+
+        if (!_returnAllowed || ReturnMode != "1" || Socket == "1" || !Current() || _returning == generation) return;
+        if (!LocationSearchRoutes.CanReturnLocation(id, NodeInt(node, "WorkPlace"), WorkPlaceQuery))
         {
             _message = "Это расположение нельзя выбрать для текущего вызова.";
             return;
         }
-        var current = await LocationSearchData.ReadLocationAsync(Db, id, _lifetime.Token);
-        if (current is null || !LocationSearchRoutes.CanReturnLocation(current.Id, current.WorkPlace, WorkPlaceQuery))
+
+        _returning = generation;
+        try
         {
-            _message = "Расположение больше недоступно для выбора.";
-            return;
+            var current = await LocationSearchData.ReadLocationAsync(Db, id, _lifetime.Token);
+            if (!Current()) return;
+            if (current?.Id != id || !LocationSearchRoutes.CanReturnLocation(id, current.WorkPlace, WorkPlaceQuery))
+            {
+                _message = "Расположение больше недоступно для выбора.";
+                return;
+            }
+            if (await JS.InvokeAsync<bool>("claySelectAdvancedSearch.returnValue", _lifetime.Token, RequestId, id))
+                _returned = true;
+            else if (Current())
+                _message = "Не удалось вернуть расположение в вызывающее окно.";
         }
-        if (!await JS.InvokeAsync<bool>("claySelectAdvancedSearch.returnValue", _lifetime.Token, RequestId, id))
-            _message = "Не удалось вернуть расположение в вызывающее окно.";
+        catch (Microsoft.Data.SqlClient.SqlException)
+        {
+            if (Current()) _message = "Не удалось проверить расположение. Повторите выбор.";
+        }
+        finally
+        {
+            if (_returning == generation) _returning = null;
+        }
     }
 
     private async Task CloseAsync() => await JS.InvokeVoidAsync("clayModelEquipmentForm.close", _lifetime.Token);
@@ -441,12 +475,46 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     private async Task SelectNodeAsync(ClayTreeNode node)
     {
         if (_restoringSocketSelection || node.RawId is not int id || id <= 0) return;
-        if (_currentNode?.RawId is int currentId && currentId == id) return;
-        if (_inlineSocketRow is not null)
+        if (_tree is IClayTreeView tree && !tree.SelectedIds.Contains(node.Id)) return;
+        if (_currentNode?.RawId is int currentId && currentId == id && PanelCurrent(_detailsGeneration)) return;
+        if (_inlineSocketRow is not null && _selected is null)
+        {
+            // После неудачного обновления карточки черновик остаётся у исходного узла.
+            if (_inlineSocketSaving) return;
+            if (_inlineSocketDraft.LocationId != id)
+            {
+                if (IsInlineSocketModified)
+                {
+                    var draft = _inlineSocketDraft;
+                    var version = _generation;
+                    var dialog = await DialogService.ShowExAsync<ClayEditorCancelDialog>("Несохранённая розетка",
+                        new DialogParameters<ClayEditorCancelDialog>
+                        {
+                            { item => item.Message, $"Расположение №{draft.LocationId} не загружено. Отказаться от черновика и перейти?" },
+                            { item => item.ContinueText, "Вернуться к черновику" },
+                            { item => item.CloseText, "Не сохранять и перейти" },
+                            { item => item.AllowReset, false }
+                        }, new DialogOptionsEx { DragMode = MudDialogDragMode.Simple, MaxWidth = MaxWidth.Small });
+                    var result = await dialog.Result;
+                    if (!IsCurrent(version) || !ReferenceEquals(draft, _inlineSocketDraft)) return;
+                    if (result is not { Canceled: false, Data: ClayEditorCancelChoice.CloseWithoutSaving })
+                    {
+                        var owner = _tree?.FindById(draft.LocationId.ToString(CultureInfo.InvariantCulture));
+                        if (owner is not null) await _tree!.SelectNodeAsync(owner);
+                        return;
+                    }
+                }
+                DiscardInlineSocket();
+            }
+        }
+        else if (_inlineSocketRow is not null)
         {
             if (_inlineSocketSaving || IsInlineSocketModified)
             {
+                var owner = _inlineSocketRow;
+                var generation = _generation;
                 await RestoreSocketSelectionAsync();
+                if (!PanelCurrent(generation) || owner != _inlineSocketRow) return;
                 if (_inlineSocketSaving) return;
                 var dialog = await DialogService.ShowExAsync<ClayEditorCancelDialog>("Несохранённые изменения",
                     new DialogParameters<ClayEditorCancelDialog>
@@ -456,7 +524,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
                         { item => item.ResetText, "Сохранить" },
                     }, new DialogOptionsEx { DragMode = MudDialogDragMode.Simple, MaxWidth = MaxWidth.Small });
                 if (await dialog.Result is not { Canceled: false, Data: ClayEditorCancelChoice choice } ||
-                    choice == ClayEditorCancelChoice.Continue)
+                    choice == ClayEditorCancelChoice.Continue || !PanelCurrent(generation) || owner != _inlineSocketRow)
                     return;
                 if (choice == ClayEditorCancelChoice.ResetAndStay)
                 {
@@ -471,17 +539,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
             DiscardInlineSocket();
         }
         _currentNode = node;
-        var generation = ++_generation;
-        try
-        {
-            await LoadLocationAsync(id, generation);
-            _viewState = new(_viewState?.Anchor, id);
-        }
-        catch (Exception ex) when (!_disposed && !_lifetime.IsCancellationRequested)
-        {
-            Logger.LogError(ex, "Не удалось загрузить сведения выбранного расположения {LocationId}", id);
-            if (generation == _generation) _message = "Не удалось загрузить сведения о расположении. Повторите попытку.";
-        }
+        await ChangeLocationAsync(id);
     }
 
     private async Task RestoreSocketSelectionAsync()
@@ -504,64 +562,87 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
         }
         if (string.IsNullOrWhiteSpace(location.LocationPath))
             location.LocationPath = location.Name;
-        _selected = location;
-        _message = null;
+        LocationNearestPrinter? printer;
         try
         {
-            _printer = await LocationSearchData.ReadNearestPrinterAsync(Db, location.Left, location.Right, _lifetime.Token);
+            printer = await LocationSearchData.ReadNearestPrinterAsync(Db, location.Left, location.Right, _lifetime.Token);
         }
         catch (Microsoft.Data.SqlClient.SqlException)
         {
-            _printer = null;
+            printer = null;
         }
+        if (!IsCurrent(generation)) return;
+        if (_selected?.Id != id)
+        {
+            _socketQuery.TotalCount = _networkQuery.TotalCount = _employeeQuery.TotalCount =
+                _equipmentQuery.TotalCount = _personQuery.TotalCount = 0;
+        }
+        _selected = location;
+        _detailsGeneration = generation;
+        _printer = printer;
+        _message = null;
         await LoadSocketsAsync(NewQuery(_socketQuery));
+        if (!IsCurrent(generation)) return;
         await LoadNetworkAsync(NewQuery(_networkQuery));
+        if (!IsCurrent(generation)) return;
         await LoadEmployeesAsync(NewQuery(_employeeQuery));
+        if (!IsCurrent(generation)) return;
         await LoadEquipmentAsync(NewQuery(_equipmentQuery));
+        if (!IsCurrent(generation)) return;
         await LoadPersonsAsync(NewQuery(_personQuery));
     }
 
-    private async Task LoadSocketsAsync(ClayDataQuery query)
-    {
-        await LoadAsync(_socketQuery, query, (id, order, page, size, ct) =>
-            LocationSearchData.ReadSocketsAsync(Db, id, order, page, size, ct), value => _sockets = value);
-        _socketOptions.ShowAddButton = _canUpdate;
-    }
+    private Task LoadSocketsAsync(ClayDataQuery query) =>
+        LoadAsync(_socketQuery, _socketOptions, query, (id, order, page, size, ct) =>
+            LocationSearchData.ReadSocketsAsync(Db, id, order, page, size, ct), value =>
+            {
+                _sockets = value;
+                _socketOptions.ShowAddButton = _canUpdate && _inlineSocketRow is null;
+            });
 
-    private async Task LoadNetworkAsync(ClayDataQuery query)
+    private Task LoadNetworkAsync(ClayDataQuery query)
     {
-        var generation = _generation;
-        await LoadAsync(_networkQuery, query, (id, order, page, size, ct) =>
+        IEnumerable<LocationConnectedEquipmentRow> links = [];
+        return LoadAsync(_networkQuery, _networkOptions, query, async (id, order, page, size, ct) =>
         {
             var parameters = new DynamicParameters();
             var where = ClayCompositeSqlBuilder.Build(query.CompositeFilter, parameters, AllowedSort<LocationNetworkRow>());
-            return LocationSearchData.ReadNetworkAsync(Db, id, order, page, size, where, parameters, ct);
-        }, value => _network = value);
-        if (!IsCurrent(generation) || _selected is not { } selected) return;
-        var links = _network.TotalCount == 0
-            ? []
-            : await LocationSearchData.ReadConnectedEquipmentAsync(Db, selected.Id, _lifetime.Token);
-        if (!IsCurrent(generation) || _selected?.Id != selected.Id) return;
-        _connectedEquipment = links.GroupBy(link => LocationNetworkConnections.Key(link.NetworkId, link.NetworkName))
-            .ToDictionary(group => group.Key, group => group.First().EquipmentId, StringComparer.OrdinalIgnoreCase);
+            var result = await LocationSearchData.ReadNetworkAsync(Db, id, order, page, size, where, parameters, ct);
+            ct.ThrowIfCancellationRequested();
+            links = result.Rows.Count == 0 ? [] : await LocationSearchData.ReadConnectedEquipmentAsync(Db, id, ct);
+            return result;
+        }, value =>
+        {
+            _network = value;
+            // Если секция исчезает, новый экземпляр ClayGrid начнёт без значка сортировки.
+            if (value.TotalCount == 0 && _networkQuery.CompositeFilter?.Nodes.Count is not > 0 && !_failures.ContainsKey(_networkQuery))
+                _networkQuery.SortColumns = [];
+            _connectedEquipment = links.GroupBy(link => LocationNetworkConnections.Key(link.NetworkId, link.NetworkName))
+                .ToDictionary(group => group.Key, group => group.First().EquipmentId, StringComparer.OrdinalIgnoreCase);
+        });
     }
 
-    private Task LoadEmployeesAsync(ClayDataQuery query) => LoadAsync(_employeeQuery, query, (id, order, page, size, ct) =>
+    private Task LoadEmployeesAsync(ClayDataQuery query) => LoadAsync(_employeeQuery, _employeeOptions, query, (id, order, page, size, ct) =>
     {
         var parameters = new DynamicParameters();
         var where = ClayCompositeSqlBuilder.Build(query.CompositeFilter, parameters, AllowedSort<LocationEmployeeRow>());
         return LocationSearchData.ReadEmployeesAsync(Db, id, order, page, size, where, parameters, ct);
     }, value => _employees = value);
 
-    private Task LoadEquipmentAsync(ClayDataQuery query) => LoadAsync(_equipmentQuery, query, (id, order, page, size, ct) =>
+    private Task LoadEquipmentAsync(ClayDataQuery query) => LoadAsync(_equipmentQuery, _equipmentOptions, query, (id, order, page, size, ct) =>
     {
         var parameters = new DynamicParameters();
         var where = ClayCompositeSqlBuilder.Build(query.CompositeFilter, parameters, AllowedSort<LocationEquipmentRow>());
         return LocationSearchData.ReadEquipmentAsync(Db, id, order, page, size, where, parameters, ct);
     }, value => _equipment = value);
 
-    private Task LoadPersonsAsync(ClayDataQuery query) => LoadAsync(_personQuery, query, (id, order, page, size, ct) =>
-        LocationSearchData.ReadPersonsAsync(Db, id, order, page, size, ct), value => _persons = value);
+    private Task LoadPersonsAsync(ClayDataQuery query) => LoadAsync(_personQuery, _personOptions, query, (id, order, page, size, ct) =>
+        LocationSearchData.ReadPersonsAsync(Db, id, order, page, size, ct), value =>
+        {
+            _persons = value;
+            if ((value.TotalCount == 0 && !_failures.ContainsKey(_personQuery)) || _selected?.Office != (int)ТипыОфисов.Офис)
+                _personQuery.SortColumns = [];
+        });
 
     private Task<DistinctValuesResult> ReadEmployeeValuesAsync(string column, ClayDataQuery query, int limit) =>
         ReadDetailValuesAsync(column, query, limit, equipment: false);
@@ -575,7 +656,8 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     private async Task<DistinctValuesResult> ReadDetailValuesAsync(
         string column, ClayDataQuery query, int limit, bool equipment, bool network = false)
     {
-        if (_selected is null) return new DistinctValuesResult();
+        var generation = _detailsGeneration;
+        if (!PanelCurrent(generation) || _selected is null) return new DistinctValuesResult();
         var parameters = new DynamicParameters();
         var filter = WithoutColumn(query.CompositeFilter, column);
         var where = network
@@ -588,6 +670,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
             : equipment
                 ? await LocationSearchData.ReadEquipmentDistinctValuesAsync(Db, _selected.Id, column, limit + 3, where, parameters, _lifetime.Token)
                 : await LocationSearchData.ReadEmployeeDistinctValuesAsync(Db, _selected.Id, column, limit + 3, where, parameters, _lifetime.Token);
+        if (!PanelCurrent(generation)) return new DistinctValuesResult();
         var values = raw.Where(value => value is not null && value is not "").ToArray();
         var capped = values.Length > limit;
         return new DistinctValuesResult
@@ -612,19 +695,61 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
         return nodes.Count == 0 ? null : new ClayFilterGroupNode { Logic = root.Logic, Nodes = nodes };
     }
 
-    private async Task LoadAsync<T>(ClayDataQuery state, ClayDataQuery query,
+    private async Task LoadAsync<T>(ClayDataQuery state, ClayGridOptions options, ClayDataQuery query,
         Func<int, string, int, int, CancellationToken, Task<LocationGridPage<T>>> loader,
         Action<LocationGridPage<T>> assign)
     {
-        if (_selected is null) return;
+        if (_selected is null || !IsCurrent(_detailsGeneration)) return;
         var generation = _generation;
         var locationId = _selected.Id;
-        CopyQuery(state, query);
-        var order = state.BuildOrderBy(DefaultOrder<T>(), AllowedSort<T>());
-        var result = await loader(locationId, order, Math.Max(1, state.PageNumber), Math.Clamp(state.PageSize, 1, 100), _lifetime.Token);
-        if (!IsCurrent(generation) || _selected?.Id != locationId) return;
-        assign(result);
-        state.TotalCount = result.TotalCount;
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        if (_reads.TryGetValue(state, out var previous)) previous.Cancel();
+        _reads[state] = request;
+        bool Current() => IsCurrent(generation) && _selected?.Id == locationId && !request.IsCancellationRequested;
+        var page = Math.Max(1, query.PageNumber);
+        var size = Math.Clamp(query.PageSize, 1, 999);
+        var order = query.BuildOrderBy(DefaultOrder<T>(), AllowedSort<T>());
+        var selection = new Selection(generation, size, order, ClayFilterUrlHelper.Serialize(query.CompositeFilter), query.SearchText);
+        var keepPreviousPage = _accepted.GetValueOrDefault(state) == selection;
+        if (_failures.Remove(state, out var previousFailure)) options.EmptyText = previousFailure.EmptyText;
+        options.PageSize = state.PageSize = size;
+        state.SearchText = query.SearchText;
+        state.SortColumns = [.. query.SortColumns];
+        state.CompositeFilter = query.CompositeFilter;
+        try
+        {
+            var result = await loader(locationId, order, page, size, request.Token);
+            if (!Current()) return;
+            var last = result.TotalCount > 0 ? (result.TotalCount - 1) / size + 1 : 1;
+            state.PageNumber = Math.Min(page, last);
+            _accepted[state] = selection;
+            state.TotalCount = result.TotalCount;
+            if (options != _networkOptions && options != _equipmentOptions)
+                options.ShowPagination = size != 100 || result.TotalCount > size;
+            assign(result);
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is Microsoft.Data.SqlClient.SqlException or LocationRuleException)
+        {
+            if (!Current()) return;
+            // Повторяем именно запрошенную страницу. Штатный RefreshAsync сбросил бы её на первую.
+            var message = ex is LocationRuleException ? ex.Message : "Не удалось загрузить данные.";
+            var failure = new ReadFailure($"{SectionTitle(state)}. {message}", options, options.EmptyText,
+                () => LoadAsync(state, options, query, loader, assign));
+            _failures[state] = failure;
+            if (!keepPreviousPage || ex is LocationRuleException)
+            {
+                _accepted.Remove(state);
+                state.PageNumber = 1;
+                state.TotalCount = 0;
+                options.EmptyText = message;
+                assign(new LocationGridPage<T>([], 0));
+            }
+        }
+        finally
+        {
+            if (_reads.GetValueOrDefault(state) == request) _reads.Remove(state);
+        }
     }
 
     private static string DefaultOrder<T>() => typeof(T) == typeof(LocationNetworkRow) ? "Stack, Port, Id"
@@ -642,17 +767,9 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
 
     private static ClayDataQuery NewQuery(ClayDataQuery source) => new()
     {
-        PageNumber = 1, PageSize = source.PageSize,
+        PageNumber = 1, PageSize = source.PageSize, SearchText = source.SearchText,
+        SortColumns = [.. source.SortColumns], CompositeFilter = (ClayFilterGroupNode?)source.CompositeFilter?.Clone(),
     };
-
-    private static void CopyQuery(ClayDataQuery target, ClayDataQuery query)
-    {
-        target.SearchText = query.SearchText;
-        target.SortColumns = query.SortColumns;
-        target.PageNumber = query.PageNumber;
-        target.PageSize = query.PageSize;
-        target.CompositeFilter = query.CompositeFilter;
-    }
 
     private static ClayGridOptions DetailOptions(string id, int size, string empty, bool pagination = false, bool valueFilter = false) => new()
     {
@@ -670,8 +787,9 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
         return link.Error is null ? link.Href : null;
     }
 
-    private async Task OpenCardAsync(string key, int? id, string windowKey)
+    private async Task OpenCardAsync(long generation, object row, string key, int? id, string windowKey)
     {
+        if (!CurrentRow(generation, row)) return;
         var url = CardUrl(key, id);
         if (url is null)
         {
@@ -690,82 +808,56 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
             _message = "Браузер заблокировал открытие расположения принтера.";
     }
 
-    private async Task ChangeWorkPlaceAsync(ТипыРабочихМест value)
-    {
-        if (_selected is null || !_canUpdate) return;
-        var next = (ТипыРабочихМест)_selected.WorkPlace == value ? ТипыРабочихМест.Не_указано : value;
-        try
+    private Task ChangeWorkPlaceAsync(long version, ТипыРабочихМест value) =>
+        UpdateLocationAsync(version, async location =>
         {
-            await LocationWriteData.SetWorkPlaceAsync(Db, _selected.Id, next, _lifetime.Token);
-            _selected.WorkPlace = (int)next;
-            if (_currentNode is not null)
-                _currentNode.SetRawValue(nameof(LocationDetails.WorkPlace), (int)next);
-            _message = null;
-        }
-        catch (LocationRuleException ex)
-        {
-            _message = ex.Message;
-        }
-        catch (Microsoft.Data.SqlClient.SqlException)
-        {
-            _message = "Не удалось изменить тип рабочего места.";
-        }
-        await InvokeAsync(StateHasChanged);
-    }
+            var next = (ТипыРабочихМест)location.WorkPlace == value ? ТипыРабочихМест.Не_указано : value;
+            await LocationWriteData.SetWorkPlaceAsync(Db, location.Id, next, _lifetime.Token);
+            if (!PanelCurrent(version)) return;
+            location.WorkPlace = (int)next;
+            _currentNode?.SetRawValue(nameof(LocationDetails.WorkPlace), (int)next);
+        }, "Не удалось изменить тип рабочего места.");
 
-    private async Task ChangeOfficeAsync(ТипыОфисов value)
-    {
-        if (_selected is null || !_canUpdate) return;
-        var next = _selected.Office == (int)value ? ТипыОфисов.Не_указано : value;
-        try
+    private Task ChangeOfficeAsync(long version, ТипыОфисов value) =>
+        UpdateLocationAsync(version, async location =>
         {
-            await LocationWriteData.SetOfficeAsync(Db, _selected.Id, next, _lifetime.Token);
-            _selected.Office = (int)next;
-            if (_currentNode is not null)
-                _currentNode.SetRawValue(nameof(LocationDetails.Office), (int)next);
-            _message = null;
-        }
-        catch (LocationRuleException ex)
-        {
-            _message = ex.Message;
-        }
-        catch (Microsoft.Data.SqlClient.SqlException)
-        {
-            _message = "Не удалось изменить признак офиса.";
-        }
-        await InvokeAsync(StateHasChanged);
-    }
+            var next = (ТипыОфисов)location.Office == value ? ТипыОфисов.Не_указано : value;
+            await LocationWriteData.SetOfficeAsync(Db, location.Id, next, _lifetime.Token);
+            if (!PanelCurrent(version)) return;
+            location.Office = (int)next;
+            _currentNode?.SetRawValue(nameof(LocationDetails.Office), (int)next);
+        }, "Не удалось изменить признак офиса.");
 
-    private async Task OnTerritoryChangedAsync(int? territoryId)
+    private Task OnTerritoryChangedAsync(long version, int? territoryId) =>
+        UpdateLocationAsync(version, async location =>
+        {
+            await LocationWriteData.SetTerritoryAsync(Db, location.Id, territoryId, _lifetime.Token);
+            if (!PanelCurrent(version)) return;
+            location.TerritoryId = territoryId;
+        }, "Не удалось изменить территорию расположения.");
+
+    private async Task UpdateLocationAsync(long version, Func<LocationDetails, Task> update, string error)
     {
-        if (_selected is null || !_canUpdate) return;
-        var previous = _selected.TerritoryId;
+        if (!_canUpdate || !PanelCurrent(version) || _selected is not { } location) return;
         try
         {
-            await LocationWriteData.SetTerritoryAsync(Db, _selected.Id, territoryId, _lifetime.Token);
-            _selected.TerritoryId = territoryId;
-            _selected.TerritoryName = territoryId is null
-                ? null
-                : (await TerritorySource.GetByIdAsync(territoryId, _lifetime.Token))?.Name;
-            _message = null;
+            await update(location);
+            if (PanelCurrent(version)) _message = null;
         }
         catch (LocationRuleException ex)
         {
-            _selected.TerritoryId = previous;
-            _message = ex.Message;
+            if (PanelCurrent(version)) _message = ex.Message;
         }
         catch (Microsoft.Data.SqlClient.SqlException)
         {
-            _selected.TerritoryId = previous;
-            _message = "Не удалось изменить территорию расположения.";
+            if (PanelCurrent(version)) _message = error;
         }
-        await InvokeAsync(StateHasChanged);
     }
 
     private async Task<ClaySelectExternalResult<TerritorialEntityLookup, int?>?> SearchTerritoryAsync(
-        ClaySelectAdvancedSearchContext context)
+        long version, ClaySelectAdvancedSearchContext context)
     {
-        if (_selected is null || !_canUpdate) return null;
+        if (!_canUpdate || !PanelCurrent(version)) return null;
         var configured = Configuration["URI_area_search_tree"];
         if (string.IsNullOrWhiteSpace(configured) ||
             !Uri.TryCreate(Navigation.BaseUri, UriKind.Absolute, out var appBase) ||
@@ -774,10 +866,9 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
             _message = "Адрес расширенного поиска территорий не настроен.";
             return null;
         }
+        // Только ClaySelect применяет результат через ValueChanged и загружает подпись.
         var result = await AdvancedSearch.OpenAsync<TerritorialEntityLookup, int?>(url.AbsoluteUri, _lifetime.Token);
-        if (result?.Value is int id)
-            await OnTerritoryChangedAsync(id);
-        return result;
+        return PanelCurrent(version) ? result : null;
     }
 
     private Task OpenTreeFilterAsync() => _tree?.OpenFilterDialogAsync() ?? Task.CompletedTask;
@@ -785,12 +876,11 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
 
     private async Task ReloadTreeAsync()
     {
+        if (_inlineSocketSaving) return;
+        var generation = _generation;
         if (_tree is IClayTreeView tree) await tree.ReloadAsync();
-        if (_selected is { } selected)
-        {
-            await LoadLocationAsync(selected.Id, ++_generation);
-            _currentNode = _tree?.FindById(selected.Id.ToString(CultureInfo.InvariantCulture));
-        }
+        if (!_inlineSocketSaving && IsCurrent(generation) && _requestedId is int id)
+            await ChangeLocationAsync(id);
     }
 
     private void ResetDetails()
@@ -857,7 +947,15 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
 
     async Task IClayTreeStateStore.SaveAsync(string treeId, ClayTreeState state, CancellationToken ct)
     {
-        if (_total.HasValue || _disposed) return;
+        if (_disposed) return;
+        // ClayTree сохраняет выделение до OnNodeClick; SQL уже может ожидать семафор.
+        if (!_restoringSocketSelection && _inlineSocketRow is null &&
+            int.TryParse(state.SelectedIds.FirstOrDefault(), out var target) && target > 0 && target != _requestedId)
+        {
+            StartLocation(target);
+            await InvokeAsync(StateHasChanged);
+        }
+        if (_total.HasValue) return;
         _viewState = new(
             int.TryParse(state.LastExpandedId, out var anchor) ? anchor : null,
             int.TryParse(state.SelectedIds.FirstOrDefault(), out var selected) ? selected : null);

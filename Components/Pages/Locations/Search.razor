@@ -69,18 +69,34 @@
             </Tree>
             <Details>
                 <section class="type-equipment-models locations-search-details" aria-label="Сведения о расположении">
-                    @if (_selected is { } location)
+                    @if (_changingLocation)
                     {
-                        <div class="locations-search-details-content">
+                        <MudProgressLinear Indeterminate="true" aria-label="Загрузка расположения" />
+                    }
+                    else if (_selected is { } location)
+                    {
+                        var version = _detailsGeneration;
+                        <div @key="version" class="locations-search-details-content">
+                        @foreach (var (section, failure) in _failures)
+                        {
+                            <MudAlert Severity="Severity.Warning">
+                                @failure.Text
+                                <ClayButton Text="Повторить загрузку" Icon="@Icons.Material.Filled.Refresh"
+                                            OnClick="@(() => PanelCurrent(version) && ReferenceEquals(_failures.GetValueOrDefault(section), failure)
+                                                ? failure.Retry() : Task.CompletedTask)" />
+                            </MudAlert>
+                        }
                         <div class="locations-search-heading">
                             <MudText Typo="Typo.h5" HtmlTag="h2" Class="clay-page-title mt-2 mb-3">
                                 @($"#{location.Id} {location.LocationPath}{(location.Closed ? " (закрыто)" : "")}")
                             </MudText>
                         </div>
-                        <div class="locations-search-sockets" @onkeydown="HandleInlineSocketKeyDown">
-                        <ClayGrid TEntity="LocationSocketRow" Options="_socketOptions" Items="SocketRows" TotalCount="_sockets.TotalCount"
-                                  PageNumber="_socketQuery.PageNumber" OnQueryChanged="LoadSocketsAsync"
-                                  OnAdd="AddInlineSocket" AddDisabled="@(!_canUpdate)">
+                        <div class="locations-search-sockets"
+                             @onkeydown="@((KeyboardEventArgs args) => PanelCurrent(version) ? HandleInlineSocketKeyDown(args) : Task.CompletedTask)">
+                        <ClayGrid @ref="_socketGrid" TEntity="LocationSocketRow" Options="_socketOptions" Items="SocketRows" TotalCount="_sockets.TotalCount"
+                                  PageNumber="_socketQuery.PageNumber" OnQueryChanged="@((ClayDataQuery q) => GridChanged(version, q, LoadSocketsAsync))" Loading="_reads.ContainsKey(_socketQuery)"
+                                  OnAdd="@(() => PanelCurrent(version) ? AddInlineSocket() : Task.CompletedTask)"
+                                  AddDisabled="@(!_canUpdate || !Available(_socketQuery))">
                             <ColumnDefs>
                                 <ClayColumnDef ColumnId="1" SqlName="SocketName" DisplayName="Розетка" />
                                 <ClayColumnDef ColumnId="2" SqlName="IsActive" DisplayName="Работает" />
@@ -94,7 +110,11 @@
                                     <CellTemplate>
                                         @if (IsInlineSocket(context.Item))
                                         {
-                                            <div id="inline-socket-name"><ClayTextBox @bind-Value="_inlineSocketDraft.Name" Options="_inlineSocketNameOptions" /></div>
+                                            var draft = _inlineSocketDraft;
+                                            <div id="inline-socket-name">
+                                                <ClayTextBox Value="@draft.Name" Options="_inlineSocketNameOptions"
+                                                             ValueChanged="@((string? text) => { if (CanEditDraft(version, draft)) draft.Name = text ?? string.Empty; })" />
+                                            </div>
                                         }
                                         else
                                         {
@@ -106,7 +126,9 @@
                                     <CellTemplate>
                                         @if (IsInlineSocket(context.Item))
                                         {
-                                            <ClayCheckbox State="_inlineSocketDraft.IsActive" StateChanged="@((bool? value) => { _inlineSocketDraft.IsActive = value == true; })" />
+                                            var draft = _inlineSocketDraft;
+                                            <ClayCheckbox State="draft.IsActive" Disabled="_inlineSocketSaving"
+                                                          StateChanged="@((bool? value) => { if (CanEditDraft(version, draft)) draft.IsActive = value == true; })" />
                                         }
                                         else
                                         {
@@ -118,7 +140,9 @@
                                     <CellTemplate>
                                         @if (IsInlineSocket(context.Item))
                                         {
-                                            <ClayTextBox @bind-Value="_inlineSocketDraft.Notes" Options="_inlineSocketNotesOptions" />
+                                            var draft = _inlineSocketDraft;
+                                            <ClayTextBox Value="@draft.Notes" Options="_inlineSocketNotesOptions"
+                                                         ValueChanged="@((string? text) => { if (CanEditDraft(version, draft)) draft.Notes = text ?? string.Empty; })" />
                                         }
                                         else
                                         {
@@ -131,45 +155,45 @@
                                         <div class="locations-search-connections">
                                             @if (!string.IsNullOrWhiteSpace(context.Item.PhoneNumber))
                                             {
-                                                <span>Тел: <a href="@CardUrl("URI_tel_form", context.Item.PhoneId)" @onclick:preventDefault
-                                                    @onclick="@(() => OpenCardAsync("URI_tel_form", context.Item.PhoneId, "phone-form"))">@context.Item.PhoneNumber</a>
+                                                <span>Тел: <a href="@RowUrl(_socketQuery, "URI_tel_form", context.Item.PhoneId)" @onclick:preventDefault
+                                                    @onclick="@(() => OpenCardAsync(version, context.Item, "URI_tel_form", context.Item.PhoneId, "phone-form"))">@context.Item.PhoneNumber</a>
                                                     @if (!string.IsNullOrWhiteSpace(context.Item.PhoneEmployee))
                                                     {
-                                                        <a href="@CardUrl("URI_user_form", context.Item.PhoneEmployeeId)" @onclick:preventDefault
-                                                            @onclick="@(() => OpenCardAsync("URI_user_form", context.Item.PhoneEmployeeId, "employee-form"))">@context.Item.PhoneEmployee</a>
+                                                        <a href="@RowUrl(_socketQuery, "URI_user_form", context.Item.PhoneEmployeeId)" @onclick:preventDefault
+                                                            @onclick="@(() => OpenCardAsync(version, context.Item, "URI_user_form", context.Item.PhoneEmployeeId, "employee-form"))">@context.Item.PhoneEmployee</a>
                                                     }
                                                     @ConnectedText(context.Item.PhoneConnected)</span>
                                             }
                                             @if (!string.IsNullOrWhiteSpace(context.Item.NetworkNamePort))
                                             {
-                                                <span><a href="@CardUrl("URI_net_form", context.Item.NetworkId)" @onclick:preventDefault
-                                                    @onclick="@(() => OpenCardAsync("URI_net_form", context.Item.NetworkId, "network-form"))">@context.Item.NetworkNamePort</a>
+                                                <span><a href="@RowUrl(_socketQuery, "URI_net_form", context.Item.NetworkId)" @onclick:preventDefault
+                                                    @onclick="@(() => OpenCardAsync(version, context.Item, "URI_net_form", context.Item.NetworkId, "network-form"))">@context.Item.NetworkNamePort</a>
                                                     @if (!string.IsNullOrWhiteSpace(context.Item.NetworkEmployee))
                                                     {
-                                                        <a href="@CardUrl("URI_user_form", context.Item.NetworkEmployeeId)" @onclick:preventDefault
-                                                            @onclick="@(() => OpenCardAsync("URI_user_form", context.Item.NetworkEmployeeId, "employee-form"))">@context.Item.NetworkEmployee</a>
+                                                        <a href="@RowUrl(_socketQuery, "URI_user_form", context.Item.NetworkEmployeeId)" @onclick:preventDefault
+                                                            @onclick="@(() => OpenCardAsync(version, context.Item, "URI_user_form", context.Item.NetworkEmployeeId, "employee-form"))">@context.Item.NetworkEmployee</a>
                                                     }
                                                     @ConnectedText(context.Item.NetworkConnected)</span>
                                             }
                                         </div>
                                     </CellTemplate>
                                 </ClayColumn>
-                                <ClayColumn TEntity="LocationSocketRow" ColumnId="5"><CellTemplate><a href="@CardUrl("URI_user_form", context.Item.ChangedBy)" @onclick:preventDefault @onclick="@(() => OpenCardAsync("URI_user_form", context.Item.ChangedBy, "employee-form"))">@context.Item.ChangedByName</a></CellTemplate></ClayColumn>
+                                <ClayColumn TEntity="LocationSocketRow" ColumnId="5"><CellTemplate><a href="@RowUrl(_socketQuery, "URI_user_form", context.Item.ChangedBy)" @onclick:preventDefault @onclick="@(() => OpenCardAsync(version, context.Item, "URI_user_form", context.Item.ChangedBy, "employee-form"))">@context.Item.ChangedByName</a></CellTemplate></ClayColumn>
                                 <ClayColumn TEntity="LocationSocketRow" ColumnId="6"><CellTemplate><ClayLocalTime Value="context.Item.ChangedAt" /></CellTemplate></ClayColumn>
                             </Columns>
                             <RowActions Context="row">
                                 @if (IsInlineSocket(row))
                                 {
-                                    <ClayButton Icon="@Icons.Material.Filled.Check" Text="Сохранить" OnClick="SaveInlineSocketAsync" Disabled="_inlineSocketSaving" />
-                                    <ClayButton Icon="@Icons.Material.Filled.Close" Text="Отмена" OnClick="CancelInlineSocket" Disabled="_inlineSocketSaving" />
+                                    <ClayButton Icon="@Icons.Material.Filled.Check" Text="Сохранить" OnClick="@(() => PanelCurrent(version) && IsInlineSocket(row) ? SaveInlineSocketAsync() : Task.CompletedTask)" Disabled="_inlineSocketSaving" />
+                                    <ClayButton Icon="@Icons.Material.Filled.Close" Text="Отмена" OnClick="@(() => { if (PanelCurrent(version) && IsInlineSocket(row)) CancelInlineSocket(); })" Disabled="_inlineSocketSaving" />
                                 }
                                 else
                                 {
-                                    @if (CanReturnSocket(row))
+                                    @if (Available(_socketQuery) && CanReturnSocket(row))
                                     {
                                         <ClayButton Icon="@Icons.Material.Filled.Check" Text="Выбрать" OnClick="@(() => ReturnSocketAsync(row))" />
                                     }
-                                    @if (_canUpdate)
+                                    @if (_canUpdate && Available(_socketQuery))
                                     {
                                         <span data-socket-edit="@row.Id"><ClayButton Icon="@Icons.Material.Filled.Edit" Text="Изменить" OnClick="@(() => OpenSocketAsync(row))" /></span>
                                         <ClayButton Icon="@Icons.Material.Filled.Delete" Text="Удалить" OnClick="@(() => DeleteSocketAsync(row))" />
@@ -178,10 +202,10 @@
                             </RowActions>
                         </ClayGrid>
                         </div>
-                        @if (_network.TotalCount > 0)
+                        @if (_network.TotalCount > 0 || _networkQuery.CompositeFilter?.Nodes.Count > 0 || _networkQuery.SortColumns.Count > 0)
                         {
-                            <ClayGrid TEntity="LocationNetworkRow" Options="_networkOptions" Items="_network.Rows" TotalCount="_network.TotalCount"
-                                      PageNumber="_networkQuery.PageNumber" OnQueryChanged="LoadNetworkAsync" DistinctValuesLoader="ReadNetworkValuesAsync">
+                            <ClayGrid @ref="_networkGrid" TEntity="LocationNetworkRow" Options="_networkOptions" Items="_network.Rows" TotalCount="_network.TotalCount"
+                                      PageNumber="_networkQuery.PageNumber" OnQueryChanged="@((ClayDataQuery q) => GridChanged(version, q, LoadNetworkAsync))" DistinctValuesLoader="ReadNetworkValuesAsync" Loading="_reads.ContainsKey(_networkQuery)">
                                 <ColumnDefs>
                                     <ClayColumnDef ColumnId="1" SqlName="Id" DisplayName="" />
                                     <ClayColumnDef ColumnId="2" SqlName="Stack" DisplayName="Stack" Filterable="true" AllowValueFilter="true" />
@@ -194,8 +218,8 @@
                                     <ClayColumnDef ColumnId="9" SqlName="ChangedAt" DisplayName="Изменено" Filterable="true" AllowValueFilter="true" />
                                 </ColumnDefs>
                                 <Columns>
-                                    <ClayColumn TEntity="LocationNetworkRow" ColumnId="1"><CellTemplate><ClayButton Icon="@Icons.Material.Filled.Edit" Text="Перейти к локальной сети" OnClick="@(() => OpenCardAsync("URI_net_form", context.Item.Id, "network-form"))" /></CellTemplate></ClayColumn>
-                                    <ClayColumn TEntity="LocationNetworkRow" ColumnId="2"><CellTemplate><a href="@CardUrl("URI_equipment_form", context.Item.EquipmentId)" @onclick:preventDefault @onclick="@(() => OpenCardAsync("URI_equipment_form", context.Item.EquipmentId, "equipment-form"))">@context.Item.Stack</a></CellTemplate></ClayColumn>
+                                    <ClayColumn TEntity="LocationNetworkRow" ColumnId="1"><CellTemplate><ClayButton Icon="@Icons.Material.Filled.Edit" Text="Перейти к локальной сети" Disabled="@(!Available(_networkQuery))" OnClick="@(() => OpenCardAsync(version, context.Item, "URI_net_form", context.Item.Id, "network-form"))" /></CellTemplate></ClayColumn>
+                                    <ClayColumn TEntity="LocationNetworkRow" ColumnId="2"><CellTemplate><a href="@RowUrl(_networkQuery, "URI_equipment_form", context.Item.EquipmentId)" @onclick:preventDefault @onclick="@(() => OpenCardAsync(version, context.Item, "URI_equipment_form", context.Item.EquipmentId, "equipment-form"))">@context.Item.Stack</a></CellTemplate></ClayColumn>
                                     <ClayColumn TEntity="LocationNetworkRow" ColumnId="3" TextSelector="@(row => row.Port)" />
                                     <ClayColumn TEntity="LocationNetworkRow" ColumnId="4" TextSelector="@(row => row.SocketName)" />
                                     <ClayColumn TEntity="LocationNetworkRow" ColumnId="5">
@@ -204,8 +228,8 @@
                                             {
                                                 if (connection.EquipmentId is > 0)
                                                 {
-                                                    <a href="@CardUrl("URI_equipment_form", connection.EquipmentId)" title="Перейти к оборудованию" @onclick:preventDefault
-                                                       @onclick="@(() => OpenCardAsync("URI_equipment_form", connection.EquipmentId, "equipment-form"))">@connection.Text</a>
+                                                    <a href="@RowUrl(_networkQuery, "URI_equipment_form", connection.EquipmentId)" title="Перейти к оборудованию" @onclick:preventDefault
+                                                       @onclick="@(() => OpenCardAsync(version, context.Item, "URI_equipment_form", connection.EquipmentId, "equipment-form"))">@connection.Text</a>
                                                 }
                                                 else
                                                 {
@@ -215,27 +239,27 @@
                                         </CellTemplate>
                                     </ClayColumn>
                                     <ClayColumn TEntity="LocationNetworkRow" ColumnId="6" TextSelector="@(row => row.Notes)" />
-                                    <ClayColumn TEntity="LocationNetworkRow" ColumnId="7"><CellTemplate><a href="@CardUrl("URI_user_form", context.Item.EmployeeId)" @onclick:preventDefault @onclick="@(() => OpenCardAsync("URI_user_form", context.Item.EmployeeId, "employee-form"))">@context.Item.Employee</a></CellTemplate></ClayColumn>
-                                    <ClayColumn TEntity="LocationNetworkRow" ColumnId="8"><CellTemplate><a href="@CardUrl("URI_user_form", context.Item.ChangedBy)" @onclick:preventDefault @onclick="@(() => OpenCardAsync("URI_user_form", context.Item.ChangedBy, "employee-form"))">@context.Item.ChangedByName</a></CellTemplate></ClayColumn>
+                                    <ClayColumn TEntity="LocationNetworkRow" ColumnId="7"><CellTemplate><a href="@RowUrl(_networkQuery, "URI_user_form", context.Item.EmployeeId)" @onclick:preventDefault @onclick="@(() => OpenCardAsync(version, context.Item, "URI_user_form", context.Item.EmployeeId, "employee-form"))">@context.Item.Employee</a></CellTemplate></ClayColumn>
+                                    <ClayColumn TEntity="LocationNetworkRow" ColumnId="8"><CellTemplate><a href="@RowUrl(_networkQuery, "URI_user_form", context.Item.ChangedBy)" @onclick:preventDefault @onclick="@(() => OpenCardAsync(version, context.Item, "URI_user_form", context.Item.ChangedBy, "employee-form"))">@context.Item.ChangedByName</a></CellTemplate></ClayColumn>
                                     <ClayColumn TEntity="LocationNetworkRow" ColumnId="9"><CellTemplate><ClayLocalTime Value="context.Item.ChangedAt" /></CellTemplate></ClayColumn>
                                 </Columns>
                             </ClayGrid>
                         }
                         <div class="locations-search-specifications">
                             <ClayCheckbox State="@((ТипыРабочихМест)location.WorkPlace == ТипыРабочихМест.Компьютеризированное_рабочее_место)" ReadOnly="@(!_canUpdate)" Label="Рабочее место"
-                                          OnToggle="@(() => ChangeWorkPlaceAsync(ТипыРабочихМест.Компьютеризированное_рабочее_место))" />
+                                          OnToggle="@(() => ChangeWorkPlaceAsync(version, ТипыРабочихМест.Компьютеризированное_рабочее_место))" />
                             <ClayCheckbox State="@((ТипыРабочихМест)location.WorkPlace == ТипыРабочихМест.Гостевое_рабочее_место)" ReadOnly="@(!_canUpdate)" Label="Гостевое рабочее место, посменная работа"
-                                          OnToggle="@(() => ChangeWorkPlaceAsync(ТипыРабочихМест.Гостевое_рабочее_место))" />
+                                          OnToggle="@(() => ChangeWorkPlaceAsync(version, ТипыРабочихМест.Гостевое_рабочее_место))" />
                             <ClayCheckbox State="@((ТипыРабочихМест)location.WorkPlace == ТипыРабочихМест.Номер_гостиницы)" ReadOnly="@(!_canUpdate)" Label="Номер гостиницы"
-                                          OnToggle="@(() => ChangeWorkPlaceAsync(ТипыРабочихМест.Номер_гостиницы))" />
+                                          OnToggle="@(() => ChangeWorkPlaceAsync(version, ТипыРабочихМест.Номер_гостиницы))" />
                             <ClayCheckbox State="@((ТипыРабочихМест)location.WorkPlace == ТипыРабочихМест.Склад_оборудования)" ReadOnly="@(!_canUpdate)" Label="Склад оборудования"
-                                          OnToggle="@(() => ChangeWorkPlaceAsync(ТипыРабочихМест.Склад_оборудования))" />
+                                          OnToggle="@(() => ChangeWorkPlaceAsync(version, ТипыРабочихМест.Склад_оборудования))" />
                             <ClayCheckbox State="@((ТипыРабочихМест)location.WorkPlace == ТипыРабочихМест.Оборудование)" ReadOnly="@(!_canUpdate)" Label="В расположении может находиться оборудование"
-                                          OnToggle="@(() => ChangeWorkPlaceAsync(ТипыРабочихМест.Оборудование))" />
+                                          OnToggle="@(() => ChangeWorkPlaceAsync(version, ТипыРабочихМест.Оборудование))" />
                             <ClayCheckbox State="@((ТипыОфисов)location.Office == ТипыОфисов.Офис)" ReadOnly="@(!_canUpdate)" Label="Офис"
-                                          OnToggle="@(() => ChangeOfficeAsync(ТипыОфисов.Офис))" />
+                                          OnToggle="@(() => ChangeOfficeAsync(version, ТипыОфисов.Офис))" />
                             <ClayCheckbox State="@((ТипыОфисов)location.Office == ТипыОфисов.Отдельная_серверная)" ReadOnly="@(!_canUpdate)" Label="Расположение с отдельной серверной"
-                                          OnToggle="@(() => ChangeOfficeAsync(ТипыОфисов.Отдельная_серверная))" />
+                                          OnToggle="@(() => ChangeOfficeAsync(version, ТипыОфисов.Отдельная_серверная))" />
                         </div>
                         @if (_printer is { NetworkName.Length: > 0 } printer)
                         {
@@ -245,7 +269,7 @@
                                 {
                                     <a href="@Navigation.ToAbsoluteUri($"Search?id={printer.LocationId}")"
                                        title="@($"Открыть расположение принтера {printer.LocationPath}")" @onclick:preventDefault
-                                       @onclick="@(() => OpenPrinterLocationAsync(printer.LocationId))">@printer.NetworkName</a>
+                                       @onclick="@(() => PanelCurrent(version) ? OpenPrinterLocationAsync(printer.LocationId) : Task.CompletedTask)">@printer.NetworkName</a>
                                 }
                                 else
                                 {
@@ -259,27 +283,27 @@
                                         ValueSelector="@(item => (int?)item.Id)"
                                         TextSelector="@(item => item.Name)"
                                         Value="location.TerritoryId"
-                                        ValueChanged="OnTerritoryChangedAsync"
-                                        AdvancedSearch="SearchTerritoryAsync"
+                                        ValueChanged="@((int? id) => OnTerritoryChangedAsync(version, id))"
+                                        AdvancedSearch="@(context => SearchTerritoryAsync(version, context))"
                                         Options="_territoryOptions" />
                         </div>
-                        <ClayGrid TEntity="LocationEmployeeRow" Options="_employeeOptions" Items="_employees.Rows" TotalCount="_employees.TotalCount"
-                                  PageNumber="_employeeQuery.PageNumber" OnQueryChanged="LoadEmployeesAsync" DistinctValuesLoader="ReadEmployeeValuesAsync">
+                        <ClayGrid @ref="_employeeGrid" TEntity="LocationEmployeeRow" Options="_employeeOptions" Items="_employees.Rows" TotalCount="_employees.TotalCount"
+                                  PageNumber="_employeeQuery.PageNumber" OnQueryChanged="@((ClayDataQuery q) => GridChanged(version, q, LoadEmployeesAsync))" DistinctValuesLoader="ReadEmployeeValuesAsync" Loading="_reads.ContainsKey(_employeeQuery)">
                             <ColumnDefs>
                                 <ClayColumnDef ColumnId="1" SqlName="Employee" DisplayName="Сотрудник" Filterable="true" AllowValueFilter="true" />
                                 <ClayColumnDef ColumnId="2" SqlName="State" DisplayName="Состояние" Filterable="true" AllowValueFilter="true" />
                                 <ClayColumnDef ColumnId="3" SqlName="DefaultPrinter" DisplayName="Принтер по-умолчанию" Filterable="true" AllowValueFilter="true" />
                             </ColumnDefs>
                             <Columns>
-                                <ClayColumn TEntity="LocationEmployeeRow" ColumnId="1"><CellTemplate><a href="@CardUrl("URI_user_form", context.Item.Id)" @onclick:preventDefault @onclick="@(() => OpenCardAsync("URI_user_form", context.Item.Id, "employee-form"))">@context.Item.Employee</a></CellTemplate></ClayColumn>
+                                <ClayColumn TEntity="LocationEmployeeRow" ColumnId="1"><CellTemplate><a href="@RowUrl(_employeeQuery, "URI_user_form", context.Item.Id)" @onclick:preventDefault @onclick="@(() => OpenCardAsync(version, context.Item, "URI_user_form", context.Item.Id, "employee-form"))">@context.Item.Employee</a></CellTemplate></ClayColumn>
                                 <ClayColumn TEntity="LocationEmployeeRow" ColumnId="2" TextSelector="@(row => row.State)" />
                                 <ClayColumn TEntity="LocationEmployeeRow" ColumnId="3">
                                     <CellTemplate>
                                         @if (context.Item.PrinterLocationId is > 0)
                                         {
-                                            <a href="@Navigation.ToAbsoluteUri($"Search?id={context.Item.PrinterLocationId}")"
+                                            <a href="@(Available(_employeeQuery) ? Navigation.ToAbsoluteUri($"Search?id={context.Item.PrinterLocationId}") : null)"
                                                title="@($"Открыть расположение принтера {context.Item.PrinterLocationPath}")" @onclick:preventDefault
-                                               @onclick="@(() => OpenPrinterLocationAsync(context.Item.PrinterLocationId))">@context.Item.DefaultPrinter</a>
+                                               @onclick="@(() => CurrentRow(version, context.Item) ? OpenPrinterLocationAsync(context.Item.PrinterLocationId) : Task.CompletedTask)">@context.Item.DefaultPrinter</a>
                                         }
                                         else
                                         {
@@ -290,7 +314,7 @@
                             </Columns>
                         </ClayGrid>
                         <ClayGrid @ref="_equipmentGrid" TEntity="LocationEquipmentRow" Options="_equipmentOptions" Items="_equipment.Rows" TotalCount="_equipment.TotalCount"
-                                  PageNumber="_equipmentQuery.PageNumber" OnQueryChanged="LoadEquipmentAsync" DistinctValuesLoader="ReadEquipmentValuesAsync">
+                                  PageNumber="_equipmentQuery.PageNumber" OnQueryChanged="@((ClayDataQuery q) => GridChanged(version, q, LoadEquipmentAsync))" DistinctValuesLoader="ReadEquipmentValuesAsync" Loading="_reads.ContainsKey(_equipmentQuery)">
                             <ColumnDefs>
                                 <ClayColumnDef ColumnId="1" SqlName="Equipment" DisplayName="Оборудование" Filterable="true" AllowValueFilter="true" />
                                 <ClayColumnDef ColumnId="2" SqlName="NetworkName" DisplayName="Сетевое имя" Filterable="true" AllowValueFilter="true" />
@@ -299,24 +323,24 @@
                                 <ClayColumnDef ColumnId="5" SqlName="IsIt" DisplayName="IT" Filterable="true" AllowValueFilter="true" BoolTrueLabel="ИТ" BoolFalseLabel="не ИТ" />
                             </ColumnDefs>
                             <Columns>
-                                <ClayColumn TEntity="LocationEquipmentRow" ColumnId="1"><CellTemplate><a href="@CardUrl("URI_equipment_form", context.Item.Id)" @onclick:preventDefault @onclick="@(() => OpenCardAsync("URI_equipment_form", context.Item.Id, "equipment-form"))">@context.Item.Equipment</a></CellTemplate></ClayColumn>
+                                <ClayColumn TEntity="LocationEquipmentRow" ColumnId="1"><CellTemplate><a href="@RowUrl(_equipmentQuery, "URI_equipment_form", context.Item.Id)" @onclick:preventDefault @onclick="@(() => OpenCardAsync(version, context.Item, "URI_equipment_form", context.Item.Id, "equipment-form"))">@context.Item.Equipment</a></CellTemplate></ClayColumn>
                                 <ClayColumn TEntity="LocationEquipmentRow" ColumnId="2" TextSelector="@(row => row.NetworkName)" />
                                 <ClayColumn TEntity="LocationEquipmentRow" ColumnId="3" TextSelector="@(row => row.LocationNotes)" />
-                                <ClayColumn TEntity="LocationEquipmentRow" ColumnId="4"><CellTemplate><a href="@CardUrl("URI_user_form", context.Item.EmployeeId)" @onclick:preventDefault @onclick="@(() => OpenCardAsync("URI_user_form", context.Item.EmployeeId, "employee-form"))">@context.Item.Employee</a></CellTemplate></ClayColumn>
+                                <ClayColumn TEntity="LocationEquipmentRow" ColumnId="4"><CellTemplate><a href="@RowUrl(_equipmentQuery, "URI_user_form", context.Item.EmployeeId)" @onclick:preventDefault @onclick="@(() => OpenCardAsync(version, context.Item, "URI_user_form", context.Item.EmployeeId, "employee-form"))">@context.Item.Employee</a></CellTemplate></ClayColumn>
                                 <ClayColumn TEntity="LocationEquipmentRow" ColumnId="5" TextSelector="@(row => row.IsIt ? "ИТ" : "не ИТ")" />
                             </Columns>
                         </ClayGrid>
-                        @if (location.Office == (int)ТипыОфисов.Офис && _persons.TotalCount > 0)
+                        @if (location.Office == (int)ТипыОфисов.Офис && (_persons.TotalCount > 0 || _personQuery.SortColumns.Count > 0))
                         {
-                            <ClayGrid TEntity="LocationPersonRow" Options="_personOptions" Items="_persons.Rows" TotalCount="_persons.TotalCount"
-                                      PageNumber="_personQuery.PageNumber" OnQueryChanged="LoadPersonsAsync">
+                            <ClayGrid @ref="_personGrid" TEntity="LocationPersonRow" Options="_personOptions" Items="_persons.Rows" TotalCount="_persons.TotalCount"
+                                      PageNumber="_personQuery.PageNumber" OnQueryChanged="@((ClayDataQuery q) => GridChanged(version, q, LoadPersonsAsync))" Loading="_reads.ContainsKey(_personQuery)">
                                 <ColumnDefs><ClayColumnDef ColumnId="1" SqlName="Company" DisplayName="Расположение лиц" /></ColumnDefs>
                                 <Columns>
                                     <ClayColumn TEntity="LocationPersonRow" ColumnId="1">
                                         <CellTemplate>
-                                            @if (CardUrl("URI_person_form", context.Item.Id) is { } personUrl)
+                                            @if (RowUrl(_personQuery, "URI_person_form", context.Item.Id) is { } personUrl)
                                             {
-                                                <a href="@personUrl" @onclick:preventDefault @onclick="@(() => OpenCardAsync("URI_person_form", context.Item.Id, "person-form"))">@context.Item.Company</a>
+                                                <a href="@personUrl" @onclick:preventDefault @onclick="@(() => OpenCardAsync(version, context.Item, "URI_person_form", context.Item.Id, "person-form"))">@context.Item.Company</a>
                                             }
                                             else
                                             {
@@ -342,7 +366,9 @@
         <ClayToolbar>
             @if (ReturnMode == "1" && Socket is null)
             {
-                <ClayToolbarButton Options="_selectLocationOptions" Disabled="@(_currentNode is null)" OnClick="ReturnSelectedLocationAsync" />
+                var selection = _detailsGeneration;
+                <ClayToolbarButton Options="_selectLocationOptions" Disabled="@(!PanelCurrent(selection) || _returned || _returning == selection)"
+                                   OnClick="@(() => ReturnSelectedLocationAsync(selection))" />
             }
             <ClayToolbarButton Options="_cancelOptions" OnClick="CloseAsync" />
         </ClayToolbar>
