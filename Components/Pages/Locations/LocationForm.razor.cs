@@ -137,17 +137,19 @@ public partial class LocationForm : IAsyncDisposable
         {
             var submitted = _name;
             var normalized = LocationNameRules.Normalize(submitted);
+            // Корень из поиска приходит как 0, в таблице и в снимке для UPDATE он равен NULL.
+            var parent = ParentId is > 0 ? ParentId : null;
             _saving = true;
             _message = null;
             if (_model is not null)
                 await LocationWriteData.RenameAsync(Db, _model, normalized, _lifetime.Token);
             else
             {
-                Id = await LocationWriteData.CreateAsync(Db, ParentId, normalized, _lifetime.Token);
+                Id = await LocationWriteData.CreateAsync(Db, parent, normalized, _lifetime.Token);
                 _newKey = true;
             }
             _originalName = normalized;
-            _model ??= new LocationDetails { Id=Id, ParentId=ParentId, LocationPath=_parentPath };
+            _model ??= new LocationDetails { Id=Id, ParentId=parent, LocationPath=_parentPath };
             _model.Name=normalized;
             if (_name==submitted) _name=normalized;
             try { await JS.InvokeVoidAsync("clayModelEquipmentForm.refreshOpener", _lifetime.Token); }
