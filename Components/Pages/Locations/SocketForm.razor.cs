@@ -37,13 +37,6 @@ public partial class SocketForm : IAsyncDisposable
     {
         Label = "Примечание", LabelPlacement = ClayLabelPlacement.Left, MaxLength = 100, Lines = 3,
     };
-    private readonly ClayToolbarButtonOptions _okOptions = new()
-    {
-        Text = "OK", Icon = Icons.Material.Filled.Check, Color = Color.Primary, Variant = Variant.Filled,
-    };
-    private readonly ClayToolbarButtonOptions _applyOptions = new() { Text = "Применить", Icon = Icons.Material.Filled.Save };
-    private readonly ClayToolbarButtonOptions _refreshOptions = new() { Text = "Обновить", Icon = Icons.Material.Filled.Refresh };
-    private readonly ClayToolbarButtonOptions _cancelOptions = new() { Text = "Отмена", Icon = Icons.Material.Filled.Close };
 
     private LocationSocketDetails? _original;
     private LocationSocketRow? _connection;
@@ -64,7 +57,6 @@ public partial class SocketForm : IAsyncDisposable
     [SupplyParameterFromQuery(Name = "gridid")] public string? GridId { get; set; }
 
     [Inject] private DbManager Db { get; set; } = null!;
-    [Inject] private IDialogService DialogService { get; set; } = null!;
     [Inject] private ISnackbar Snackbar { get; set; } = null!;
     [Inject] private IConfiguration Configuration { get; set; } = null!;
     [Inject] private NavigationManager Navigation { get; set; } = null!;
@@ -74,7 +66,7 @@ public partial class SocketForm : IAsyncDisposable
     [Inject] private ClaySelectAdvancedSearchService AdvancedSearch { get; set; } = null!;
 
     private bool IsModified => _loaded && (_draft.Name != _originalName || _draft.Notes != _originalNotes ||
-        _original?.IsActive != _draft.IsActive || _draft.MoveLocationId is not null);
+        (_original?.IsActive ?? true) != _draft.IsActive || _draft.MoveLocationId is not null);
     private bool CanSave => IsModified && !_loading && !_saving && _loaded;
     private string? ChangedByUrl => _original?.ChangedBy is > 0
         ? InventoryMenuUrlBuilder.BuildCardLink("@URI_user_form", _original.ChangedBy.Value.ToString(CultureInfo.InvariantCulture),
@@ -89,19 +81,22 @@ public partial class SocketForm : IAsyncDisposable
 
     private async Task LoadAsync()
     {
+        if (_disposed || _loading && _loaded) return;
         _loading = true;
         _message = null;
         try
         {
             if (Id > 0)
             {
-                _original = await LocationSocketData.ReadSocketAsync(Db, Id, _lifetime.Token);
-                if (_original is null)
+                var fresh = await LocationSocketData.ReadSocketAsync(Db, Id, _lifetime.Token);
+                if (fresh is null)
                 {
                     _message = "Розетка не найдена.";
                     return;
                 }
-                _connection = await LocationSocketData.ReadConnectionAsync(Db, Id, _lifetime.Token);
+                var connection = await LocationSocketData.ReadConnectionAsync(Db, Id, _lifetime.Token);
+                _original = fresh;
+                _connection = connection;
                 _draft = new LocationSocketDraft
                 {
                     Id = _original.Id, LocationId = _original.LocationId,
@@ -137,29 +132,33 @@ public partial class SocketForm : IAsyncDisposable
     private void OnActiveChanged(bool? value) => _draft.IsActive = value == true;
     private void OnMoveLocationChanged(int? id) => _draft.MoveLocationId = id;
 
-    private Task SaveAsync() => SaveCoreAsync(true);
-    private Task ApplyAsync() => CanSave ? SaveCoreAsync(false) : Task.CompletedTask;
+    private bool _newKey;
 
-    private async Task SaveCoreAsync(bool closeAfterSave)
+    private async Task ReloadEditorAsync()
     {
-        if (_loading || _saving || !_loaded) return;
+        if (_newKey)
+        {
+            _newKey = false;
+            Navigation.NavigateTo(Navigation.GetUriWithQueryParameter("id", Id), replace: true);
+        }
+        await LoadAsync();
+    }
+
+    private async Task<bool> SaveCoreAsync()
+    {
+        if (_loading || _saving || !_loaded) return false;
         try
         {
             _draft.Name = LocationSocketRules.NormalizeName(_draft.Name);
             _saving = true;
             _message = null;
             var id = await LocationSocketData.SaveAsync(Db, _original, _draft, _lifetime.Token);
-            await JS.InvokeVoidAsync("clayModelEquipmentForm.refreshOpener", _lifetime.Token);
-            if (closeAfterSave)
-            {
-                await JS.InvokeVoidAsync("clayModelEquipmentForm.close", _lifetime.Token);
-            }
-            else
-            {
-                Id = id;
-                await LoadAsync();
-                Snackbar.Add("Розетка сохранена.", Severity.Success);
-            }
+            _newKey = Id != id;
+            Id = id;
+            _loaded = false;
+            try { await JS.InvokeVoidAsync("clayModelEquipmentForm.refreshOpener", _lifetime.Token); }
+            catch (JSException) { _message = "Запись сохранена. Обновите родительское окно."; }
+            return true;
         }
         catch (LocationRuleException ex)
         {
@@ -174,6 +173,7 @@ public partial class SocketForm : IAsyncDisposable
             _saving = false;
             await InvokeAsync(StateHasChanged);
         }
+        return false;
     }
 
     private async Task<ClaySelectExternalResult<LocationLookup, int?>?> SearchLocationAsync(
@@ -183,22 +183,9 @@ public partial class SocketForm : IAsyncDisposable
         return await AdvancedSearch.OpenAsync<LocationLookup, int?>(url, _lifetime.Token);
     }
 
-    private async Task CancelAsync()
+    private async Task CloseSocketAsync()
     {
-        if (IsModified)
-        {
-            const string title = "Отмена изменений";
-            var dialog = await DialogService.ShowExAsync<ConfirmDialog>(title, new DialogParameters
-            {
-                { nameof(ConfirmDialog.Title), title },
-                { nameof(ConfirmDialog.Message), "Закрыть без сохранения изменений?" },
-                { nameof(ConfirmDialog.ConfirmText), "Закрыть без сохранения" },
-                { nameof(ConfirmDialog.CancelText), "Продолжить редактирование" },
-            }, new DialogOptionsEx { DragMode = MudDialogDragMode.Simple });
-            var result = await dialog.Result;
-            if (result is null || result.Canceled) return;
-        }
-        await JS.InvokeVoidAsync("clayModelEquipmentForm.close", _lifetime.Token);
+        if (!_saving && !_loading) await JS.InvokeVoidAsync("clayModelEquipmentForm.close", _lifetime.Token);
     }
 
     private string? CardUrl(string key, int? id)

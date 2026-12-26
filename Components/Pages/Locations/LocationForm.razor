@@ -1,3 +1,4 @@
+@using Clayzor.Lib.Web.Controls.Components.Form
 @page "/LocationForm"
 @page "/LocationForm.aspx"
 @page "/Locations/LocationForm"
@@ -12,11 +13,9 @@
                 Options="_formOptions" Loading="@(_loading || _saving)"
                 LoadingText="@(_saving ? "Сохранение расположения…" : "Загрузка расположения…")">
     <Toolbar>
-        <ClayToolbar>
-            <ClayToolbarButton Options="_okOptions" Disabled="@(_loading || _saving || !_loaded)" OnClick="SaveAsync" />
-            <ClayToolbarButton Options="_refreshOptions" Disabled="@(_loading || _saving)" OnClick="LoadAsync" />
-            <ClayToolbarButton Options="_cancelOptions" Disabled="@(_loading || _saving)" OnClick="CancelAsync" />
-        </ClayToolbar>
+        <ClayEditorToolbar Modified="@(IsModified)" SaveBlocked="@(_saving || _loading || !_loaded)"
+            SaveAsync="SaveAsync" OnSavedClose="CloseLocationAsync" OnReload="ReloadEditorAsync" OnRefreshNotifications="StateHasChanged"
+            IsNew="@(Id == 0)" Revision="@_name" OnDiscardClose="CloseLocationAsync" />
     </Toolbar>
     <ChildContent>
         @if (_message is not null)

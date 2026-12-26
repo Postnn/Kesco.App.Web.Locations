@@ -1,3 +1,4 @@
+@using Clayzor.Lib.Web.Controls.Components.Form
 @page "/SocketForm"
 @page "/SocketForm.aspx"
 @page "/Locations/SocketForm"
@@ -12,12 +13,9 @@
                 Options="_formOptions" Loading="@(_loading || _saving)"
                 LoadingText="@(_saving ? "Сохранение розетки…" : "Загрузка розетки…")">
     <Toolbar>
-        <ClayToolbar>
-            <ClayToolbarButton Options="_okOptions" Disabled="@(_loading || _saving || !_loaded)" OnClick="SaveAsync" />
-            <ClayToolbarButton Options="_applyOptions" Disabled="@(!CanSave)" OnClick="ApplyAsync" />
-            <ClayToolbarButton Options="_refreshOptions" Disabled="@(_loading || _saving)" OnClick="LoadAsync" />
-            <ClayToolbarButton Options="_cancelOptions" Disabled="@(_loading || _saving)" OnClick="CancelAsync" />
-        </ClayToolbar>
+        <ClayEditorToolbar Modified="@(IsModified)" SaveBlocked="@(!CanSave)"
+            SaveAsync="SaveCoreAsync" OnSavedClose="CloseSocketAsync" OnReload="ReloadEditorAsync" OnRefreshNotifications="StateHasChanged"
+            OnDiscardClose="CloseSocketAsync" IsNew="@(Id == 0)" Revision="@((_draft.Name, _draft.Notes, _draft.MoveLocationId, _draft.IsActive))" />
     </Toolbar>
     <ChildContent>
         @if (_message is not null)
@@ -31,7 +29,7 @@
                     <ClayFieldChange Changed="@(_draft.Name != _originalName)">
                         <ClayTextBox @bind-Value="_draft.Name" Options="_nameOptions" />
                     </ClayFieldChange>
-                    <ClayFieldChange Changed="@(_original?.IsActive != _draft.IsActive)">
+                    <ClayFieldChange Changed="@((_original?.IsActive ?? true) != _draft.IsActive)">
                         <ClayField Options="_activeFieldOptions">
                             <ClayCheckbox State="_draft.IsActive" StateChanged="OnActiveChanged" />
                         </ClayField>

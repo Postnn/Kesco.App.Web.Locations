@@ -21,12 +21,6 @@ public partial class LocationForm : IAsyncDisposable
     {
         Label = "Расположение", Required = true, RequiredError = "Укажите наименование расположения", MaxLength = 50,
     };
-    private readonly ClayToolbarButtonOptions _okOptions = new()
-    {
-        Text = "OK", Icon = Icons.Material.Filled.Check, Color = Color.Primary, Variant = Variant.Filled,
-    };
-    private readonly ClayToolbarButtonOptions _refreshOptions = new() { Text = "Обновить", Icon = Icons.Material.Filled.Refresh };
-    private readonly ClayToolbarButtonOptions _cancelOptions = new() { Text = "Отмена", Icon = Icons.Material.Filled.Close };
 
     private LocationDetails? _model;
     private string _name = string.Empty;
@@ -48,7 +42,6 @@ public partial class LocationForm : IAsyncDisposable
     [SupplyParameterFromQuery(Name = "treeviewid")] public string? TreeViewId { get; set; }
 
     [Inject] private DbManager Db { get; set; } = null!;
-    [Inject] private IDialogService DialogService { get; set; } = null!;
     [Inject] private IConfiguration Configuration { get; set; } = null!;
     [Inject] private IJSRuntime JS { get; set; } = null!;
 
@@ -68,25 +61,26 @@ public partial class LocationForm : IAsyncDisposable
 
     private async Task LoadAsync()
     {
+        if (_disposed || _loading && _loaded) return;
         _loading = true;
         _message = null;
         try
         {
             if (Id > 0)
             {
-                _model = await LocationSearchData.ReadLocationAsync(Db, Id, _lifetime.Token);
-                if (_model is null)
+                var fresh = await LocationSearchData.ReadLocationAsync(Db, Id, _lifetime.Token);
+                if (fresh is null)
                 {
                     _message = "Расположение не найдено.";
                     return;
                 }
+                _model = fresh;
                 _name = _originalName = _model.Name;
                 _parentPath = _model.LocationPath;
             }
             else
             {
                 _model = null;
-                _name = _originalName = string.Empty;
                 if (ParentId is > 0)
                 {
                     var parent = await LocationSearchData.ReadLocationAsync(Db, ParentId.Value, _lifetime.Token);
@@ -102,6 +96,7 @@ public partial class LocationForm : IAsyncDisposable
                     _parentPath = "Расположения";
                 }
             }
+            if (Id <= 0) _name = _originalName = string.Empty;
             _loaded = true;
         }
         catch (SqlException)
@@ -115,9 +110,21 @@ public partial class LocationForm : IAsyncDisposable
         }
     }
 
-    private async Task SaveAsync()
+    private bool _newKey;
+
+    private async Task ReloadEditorAsync()
     {
-        if (_loading || _saving || !_loaded) return;
+        if (_newKey)
+        {
+            _newKey = false;
+            Navigation.NavigateTo(Navigation.GetUriWithQueryParameter("id", Id), replace: true);
+        }
+        await LoadAsync();
+    }
+
+    private async Task<bool> SaveAsync()
+    {
+        if (_loading || _saving || !_loaded) return false;
         try
         {
             var normalized = LocationNameRules.Normalize(_name);
@@ -126,11 +133,16 @@ public partial class LocationForm : IAsyncDisposable
             if (_model is not null)
                 await LocationWriteData.RenameAsync(Db, _model, normalized, _lifetime.Token);
             else
-                await LocationWriteData.CreateAsync(Db, ParentId, normalized, _lifetime.Token);
+            {
+                Id = await LocationWriteData.CreateAsync(Db, ParentId, normalized, _lifetime.Token);
+                _newKey = true;
+            }
             _originalName = normalized;
             _name = normalized;
-            await JS.InvokeVoidAsync("clayModelEquipmentForm.refreshOpener", _lifetime.Token);
-            await JS.InvokeVoidAsync("clayModelEquipmentForm.close", _lifetime.Token);
+            _loaded = false;
+            try { await JS.InvokeVoidAsync("clayModelEquipmentForm.refreshOpener", _lifetime.Token); }
+            catch (JSException) { _message = "Запись сохранена. Обновите родительское окно."; }
+            return true;
         }
         catch (LocationRuleException ex)
         {
@@ -145,24 +157,12 @@ public partial class LocationForm : IAsyncDisposable
             _saving = false;
             await InvokeAsync(StateHasChanged);
         }
+        return false;
     }
 
-    private async Task CancelAsync()
+    private async Task CloseLocationAsync()
     {
-        if (IsModified)
-        {
-            const string title = "Отмена изменений";
-            var dialog = await DialogService.ShowExAsync<ConfirmDialog>(title, new DialogParameters
-            {
-                { nameof(ConfirmDialog.Title), title },
-                { nameof(ConfirmDialog.Message), "Закрыть без сохранения изменений?" },
-                { nameof(ConfirmDialog.ConfirmText), "Закрыть без сохранения" },
-                { nameof(ConfirmDialog.CancelText), "Продолжить редактирование" },
-            }, new DialogOptionsEx { DragMode = MudDialogDragMode.Simple });
-            var result = await dialog.Result;
-            if (result is null || result.Canceled) return;
-        }
-        await JS.InvokeVoidAsync("clayModelEquipmentForm.close", _lifetime.Token);
+        if (!_loading && !_saving) await JS.InvokeVoidAsync("clayModelEquipmentForm.close", _lifetime.Token);
     }
 
     /// <inheritdoc />
