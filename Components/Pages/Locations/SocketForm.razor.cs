@@ -79,9 +79,15 @@ public partial class SocketForm : IAsyncDisposable
         if (firstRender) await LoadAsync();
     }
 
+    private long _inputRevision;
+    private void InputChanged() => _inputRevision++;
+
     private async Task LoadAsync()
     {
         if (_disposed || _loading && _loaded) return;
+        var revision = _inputRevision;
+        var owner = Navigation.Uri;
+        bool Current() => !_disposed && revision == _inputRevision && owner == Navigation.Uri;
         _loading = true;
         _message = null;
         try
@@ -95,6 +101,7 @@ public partial class SocketForm : IAsyncDisposable
                     return;
                 }
                 var connection = await LocationSocketData.ReadConnectionAsync(Db, Id, _lifetime.Token);
+                if (!Current()) return;
                 _original = fresh;
                 _connection = connection;
                 _draft = new LocationSocketDraft
@@ -112,6 +119,7 @@ public partial class SocketForm : IAsyncDisposable
                     _message = "Расположение розетки не найдено.";
                     return;
                 }
+                if (!Current()) return;
                 _draft = new LocationSocketDraft { LocationId = LocationId, IsActive = true };
             }
             _originalName = _draft.Name;
@@ -129,8 +137,8 @@ public partial class SocketForm : IAsyncDisposable
         }
     }
 
-    private void OnActiveChanged(bool? value) => _draft.IsActive = value == true;
-    private void OnMoveLocationChanged(int? id) => _draft.MoveLocationId = id;
+    private void OnActiveChanged(bool? value) { InputChanged(); _draft.IsActive = value == true; }
+    private void OnMoveLocationChanged(int? id) { InputChanged(); _draft.MoveLocationId = id; }
 
     private bool _newKey;
 
@@ -149,15 +157,36 @@ public partial class SocketForm : IAsyncDisposable
         if (_loading || _saving || !_loaded) return false;
         try
         {
-            _draft.Name = LocationSocketRules.NormalizeName(_draft.Name);
+            var sent = _draft.Snapshot();
+            var name = LocationSocketRules.NormalizeName(sent.Name);
             _saving = true;
             _message = null;
-            var id = await LocationSocketData.SaveAsync(Db, _original, _draft, _lifetime.Token);
+            var id = await LocationSocketData.SaveAsync(Db, _original, sent, _lifetime.Token);
             _newKey = Id != id;
             Id = id;
-            _loaded = false;
+            _original = new LocationSocketDetails
+            {
+                Id=id, Name=name, Notes=sent.Notes, IsActive=sent.IsActive,
+                LocationId=sent.MoveLocationId ?? sent.LocationId
+            };
+            _originalName=name;
+            _originalNotes=sent.Notes;
+            _draft.Id=id;
+            _draft.LocationId=_original.LocationId;
+            if (_draft.Name==sent.Name) _draft.Name=name;
+            if (_draft.MoveLocationId==sent.MoveLocationId) _draft.MoveLocationId=null;
             try { await JS.InvokeVoidAsync("clayModelEquipmentForm.refreshOpener", _lifetime.Token); }
             catch (JSException) { _message = "Запись сохранена. Обновите родительское окно."; }
+            if (IsModified)
+            {
+                if (_newKey)
+                {
+                    _newKey=false;
+                    Navigation.NavigateTo(Navigation.GetUriWithQueryParameter("id", Id), replace:true);
+                }
+                _message="Розетка сохранена. Более поздние изменения остались в форме.";
+                return false;
+            }
             return true;
         }
         catch (LocationRuleException ex)

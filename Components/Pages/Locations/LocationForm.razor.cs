@@ -59,9 +59,15 @@ public partial class LocationForm : IAsyncDisposable
         if (firstRender) await LoadAsync();
     }
 
+    private long _inputRevision;
+    private void InputChanged() => _inputRevision++;
+
     private async Task LoadAsync()
     {
         if (_disposed || _loading && _loaded) return;
+        var revision = _inputRevision;
+        var owner = Navigation.Uri;
+        bool Current() => !_disposed && revision == _inputRevision && owner == Navigation.Uri;
         _loading = true;
         _message = null;
         try
@@ -74,6 +80,7 @@ public partial class LocationForm : IAsyncDisposable
                     _message = "Расположение не найдено.";
                     return;
                 }
+                if (!Current()) return;
                 _model = fresh;
                 _name = _originalName = _model.Name;
                 _parentPath = _model.LocationPath;
@@ -89,6 +96,7 @@ public partial class LocationForm : IAsyncDisposable
                         _message = "Родительское расположение не найдено. Обновите дерево.";
                         return;
                     }
+                    if (!Current()) return;
                     _parentPath = parent.LocationPath;
                 }
                 else
@@ -127,7 +135,8 @@ public partial class LocationForm : IAsyncDisposable
         if (_loading || _saving || !_loaded) return false;
         try
         {
-            var normalized = LocationNameRules.Normalize(_name);
+            var submitted = _name;
+            var normalized = LocationNameRules.Normalize(submitted);
             _saving = true;
             _message = null;
             if (_model is not null)
@@ -138,10 +147,21 @@ public partial class LocationForm : IAsyncDisposable
                 _newKey = true;
             }
             _originalName = normalized;
-            _name = normalized;
-            _loaded = false;
+            _model ??= new LocationDetails { Id=Id, ParentId=ParentId, LocationPath=_parentPath };
+            _model.Name=normalized;
+            if (_name==submitted) _name=normalized;
             try { await JS.InvokeVoidAsync("clayModelEquipmentForm.refreshOpener", _lifetime.Token); }
             catch (JSException) { _message = "Запись сохранена. Обновите родительское окно."; }
+            if (IsModified)
+            {
+                if (_newKey)
+                {
+                    _newKey=false;
+                    Navigation.NavigateTo(Navigation.GetUriWithQueryParameter("id", Id), replace:true);
+                }
+                _message="Расположение сохранено. Более позднее название осталось в форме.";
+                return false;
+            }
             return true;
         }
         catch (LocationRuleException ex)

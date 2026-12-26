@@ -27,7 +27,7 @@
             <div class="location-socket-form-fields">
                 <ClayEditorFocusScope Label="Поля розетки" Ready="@(!_loading && !_saving)">
                     <ClayFieldChange Changed="@(_draft.Name != _originalName)">
-                        <ClayTextBox @bind-Value="_draft.Name" Options="_nameOptions" />
+                        <ClayTextBox @bind-Value="_draft.Name" @bind-Value:after="InputChanged" Options="_nameOptions" />
                     </ClayFieldChange>
                     <ClayFieldChange Changed="@((_original?.IsActive ?? true) != _draft.IsActive)">
                         <ClayField Options="_activeFieldOptions">
@@ -64,7 +64,7 @@
                         }
                     </ClayField>
                     <ClayFieldChange Changed="@(_draft.Notes != _originalNotes)">
-                        <ClayTextArea @bind-Value="_draft.Notes" Options="_notesOptions" />
+                        <ClayTextArea @bind-Value="_draft.Notes" @bind-Value:after="InputChanged" Options="_notesOptions" />
                     </ClayFieldChange>
                 </ClayEditorFocusScope>
             </div>

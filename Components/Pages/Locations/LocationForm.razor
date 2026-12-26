@@ -28,7 +28,7 @@
                 <MudText Typo="Typo.body1">@_parentPath</MudText>
                 <ClayEditorFocusScope Label="Наименование расположения" Ready="@(!_loading && !_saving)">
                     <ClayFieldChange Changed="@IsModified">
-                        <ClayTextBox @bind-Value="_name" Options="_nameOptions" />
+                        <ClayTextBox @bind-Value="_name" @bind-Value:after="InputChanged" Options="_nameOptions" />
                     </ClayFieldChange>
                 </ClayEditorFocusScope>
             </div>
