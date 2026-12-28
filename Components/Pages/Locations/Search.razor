@@ -48,7 +48,22 @@
                         <ClayTreeView CustomStateStore="this" @ref="_tree" Options="_treeOptions" DataSource="_source"
                                       OnNodeClick="SelectNodeAsync">
                             <NodeTemplate Context="node">
-                                <span class="@NodeClass(node)" title="@NodeTitle(node)" @onclick="@(() => _tree!.SelectNodeAsync(node))" @onclick:stopPropagation="true">
+                                @if (ReturnMode != null && Socket != "1" && node.RawId is int key &&
+                                     LocationSearchRoutes.CanReturnLocation(key, NodeInt(node, "WorkPlace"), WorkPlaceQuery))
+                                {
+                                    @if (ReturnMode == "2")
+                                    {
+                                        <ClayCheckbox State="@_marks.Any(x => x.Id == key)" Title="@node.Text"
+                                                      Disabled="@(_checking || _returned || _returning != null)"
+                                                      StateChanged="@(_ => ToggleLocation(node))" />
+                                    }
+                                    else
+                                    {
+                                        <ClayButton Text="Выбрать расположение" Icon="@Icons.Material.Filled.ArrowBack"
+                                                    OnClick="@(() => ReturnLocationAsync(node))" />
+                                    }
+                                }
+                                <span @ondblclick="@(() => ReturnLocationAsync(node))" class="@NodeClass(node)" title="@NodeTitle(node)" @onclick="@(() => _tree!.SelectNodeAsync(node))" @onclick:stopPropagation="true">
                                     @if ((ТипыОфисов)NodeInt(node, nameof(LocationDetails.Office)) == ТипыОфисов.Офис)
                                     {
                                         <img class="locations-tree-icon" src="@IconUrl("House.gif")" title="Офис" alt="Офис" />
@@ -369,6 +384,12 @@
                 var selection = _detailsGeneration;
                 <ClayToolbarButton Options="_selectLocationOptions" Disabled="@(!PanelCurrent(selection) || _returned || _returning == selection)"
                                    OnClick="@(() => ReturnSelectedLocationAsync(selection))" />
+            }
+            @if (ReturnMode == "2" && _treeOptions != null)
+            {
+                <span title="@string.Join(", ", _marks.Select(x => x.Name))">Выбрано: @_marks.Length</span>
+                <ClayButton Text="Сохранить" Icon="@Icons.Material.Filled.Save" OnClick="SaveLocations"
+                            Disabled="@(_checking || _returned || _returning != null)" />
             }
             <ClayToolbarButton Options="_cancelOptions" OnClick="CloseAsync" />
         </ClayToolbar>

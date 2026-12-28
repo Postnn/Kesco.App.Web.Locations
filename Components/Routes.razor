@@ -1,5 +1,6 @@
+@inject NavigationManager Navigation
 <Router AppAssembly="typeof(Program).Assembly">
     <Found Context="routeData">
-        <RouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)" />
+        <RouteView @key="@(routeData.PageType == typeof(Pages.Locations.Search) ? Navigation.Uri : null)" RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)" />
     </Found>
 </Router>

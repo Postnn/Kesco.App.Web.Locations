@@ -130,6 +130,11 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
                 _currentNode = _tree?.FindById(current.Id.ToString(CultureInfo.InvariantCulture));
             await RestoreGridsAsync(_detailsGeneration);
             await FocusInlineSocketAsync();
+            if (_focusTree && _tree != null && !_loading)
+            {
+                _focusTree = false;
+                await JS.InvokeAsync<bool>("clayGridInline.focusFirst", ".locations-search-page .clay-tree-quick-search input");
+            }
             return;
         }
         var generation = ++_generation;
@@ -147,12 +152,17 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
                 return;
             }
             if (ReturnMode is not null &&
-                (ReturnMode != "1" || !LocationSearchRoutes.IsAllowedReturn(RequestId, ReturnOrigin, Navigation.BaseUri, Configuration)))
+                (ReturnMode is not ("1" or "2") || ReturnMode == "2" && Socket == "1" || !LocationSearchRoutes.IsAllowedReturn(RequestId, ReturnOrigin, Navigation.BaseUri, Configuration)))
             {
                 _message = "Не подтверждён запрос окна выбора. Вернитесь в вызывающую форму.";
                 return;
             }
-            _returnAllowed = ReturnMode is null || ReturnMode == "1";
+            _pickerAddress = Navigation.Uri;
+            var protocol = ClayPageQuery.Parse(new Uri(Navigation.Uri), "return", "returnFormat", "requestId", "returnOrigin", "returnAck", "selectedids", "selectedid");
+            _items = protocol.TryGetValue("returnFormat", out var format) && format == "items";
+            if (format.Count != 0 && !_items && format != "ids" || protocol.ContainsKey("selectedids") && protocol.ContainsKey("selectedid"))
+                throw new FormatException("Конфликт параметров выбора.");
+            _returnAllowed = true;
             var identity = (await Authentication.GetAuthenticationStateAsync()).User.Identity;
             CurrentUser = await Employee.GetCurrentWithRolesAsync(Db,
                 identity?.IsAuthenticated == true ? identity.Name : null, _lifetime.Token);
@@ -162,7 +172,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
                 return;
             }
             _viewState = await LocationSearchData.LoadViewStateAsync(Db, _clid, _lifetime.Token);
-            _canUpdate = (await LocationWriteData.ReadAccessAsync(Db, _lifetime.Token)).CanUpdate;
+            _canUpdate = ReturnMode is null && (await LocationWriteData.ReadAccessAsync(Db, _lifetime.Token)).CanUpdate;
             _territoryOptions.Disabled = !_canUpdate;
             var initialId = target.ResolveSocket
                 ? await LocationSearchData.ResolveSocketLocationAsync(Db, target.SocketId!.Value, _lifetime.Token)
@@ -179,6 +189,11 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
                 _total = total;
                 StateHasChanged();
             }));
+            if (ReturnMode == "2")
+            {
+                var ids = BranchChoice.Codes(protocol.TryGetValue("selectedids", out var multiple) ? multiple.ToString() : protocol.GetValueOrDefault("selectedid").ToString());
+                _marks = await ReadMarks(ids);
+            }
             _treeOptions = BuildTreeOptions();
             if (initialId is > 0)
             {
@@ -205,6 +220,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     private ClayTreeOptions BuildTreeOptions() => new()
     {
         TreeId = "locations-search",
+        SelectionMode = ClayTreeSelectionMode.Single,
         HierarchyMode = ClayTreeHierarchyMode.NestedSet,
         EnableDragDrop = _canUpdate && ReturnMode is null,
         ReparentNodeAsync = ReparentLocationAsync,
@@ -242,7 +258,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     {
         if (ReturnMode is not null)
         {
-            if (!_returnAllowed || Socket == "1") return [];
+            if (!_returnAllowed || ReturnMode != "1" || Socket == "1") return [];
             return [new() { Label = "Выбрать значение", Icon = Icons.Material.Filled.Check, OnExecute = ReturnLocationAsync }];
         }
         if (!_canUpdate) return [];
@@ -372,6 +388,65 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
             _message = "Не удалось вернуть розетку в вызывающее окно.";
     }
 
+    private string? _pickerAddress;
+    private bool _focusTree = true;
+    private bool _items;
+    private BranchChoice[] _marks = [];
+    private bool _checking;
+
+    private async Task<BranchChoice[]> ReadMarks(int[] ids)
+    {
+        var rows = await LocationSearchData.ChoicesAsync(Db, ids, _lifetime.Token);
+        if (!ids.ToHashSet().SetEquals(rows.Select(x => x.Id)) ||
+            rows.Any(x => !LocationSearchRoutes.CanReturnLocation(x.Id, x.WorkPlace, WorkPlaceQuery)))
+            throw new FormatException("Расположение недоступно для выбора.");
+        return rows.Select(x => new BranchChoice(x.Id, x.Text, x.Left, x.Right)).ToArray();
+    }
+
+    private async Task ToggleLocation(ClayTreeNode node)
+    {
+        if (_checking || _returned || _returning != null || ReturnMode != "2" || node.RawId is not int id) return;
+        var generation = _generation;
+        _checking = true;
+        try
+        {
+            if (_marks.Any(x => x.Id == id)) _marks = _marks.Where(x => x.Id != id).ToArray();
+            else
+            {
+                var rows = await ReadMarks([id]);
+                if (IsCurrent(generation)) _marks = rows.Single().Toggle(_marks);
+            }
+        }
+        catch (FormatException e) { _message = e.Message; }
+        catch (Microsoft.Data.SqlClient.SqlException) { /* ClayErrorBar */ }
+        finally { _checking = false; if (!_disposed) await InvokeAsync(StateHasChanged); }
+    }
+
+    private async Task SaveLocations()
+    {
+        if (_pickerAddress != Navigation.Uri || _checking || _returned || _returning != null || !_returnAllowed || ReturnMode != "2" || Socket == "1") return;
+        var generation = _generation;
+        _returning = generation;
+        try
+        {
+            var ordered = _marks.OrderBy(x => x.Id).ToArray();
+            var ids = ordered.Select(x => x.Id).ToArray();
+            var fresh = await ReadMarks(ids);
+            if (!IsCurrent(generation)) return;
+            if (_pickerAddress != Navigation.Uri) return;
+            if (!ordered.SequenceEqual(fresh) || BranchChoice.Conflict(fresh))
+                throw new FormatException("Проверьте выбранные расположения и их подчинённость.");
+            object payload = _items ? fresh.Select(x => new { value = x.Id, label = x.Name }).ToArray() : ids;
+            if (await JS.InvokeAsync<bool>("claySelectAdvancedSearch.returnValue", _lifetime.Token, RequestId, payload))
+                _returned = true;
+            else _message = "Нет подтверждения от исходного окна.";
+        }
+        catch (FormatException e) { _message = e.Message; }
+        catch (Microsoft.Data.SqlClient.SqlException) { /* ClayErrorBar */ }
+        catch (JSException) { _message = "Окно недоступно."; }
+        finally { if (_returning == generation) _returning = null; }
+    }
+
     private long? _returning;
     private bool _returned;
 
@@ -389,11 +464,11 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     private async Task ReturnLocationAsync(ClayTreeNode node, long generation, bool currentSelection)
     {
         if (node.RawId is not int id || id <= 0) return;
-        bool Current() => IsCurrent(generation) && !_changingLocation && !_returned &&
+        bool Current() => _pickerAddress == Navigation.Uri && IsCurrent(generation) && !_changingLocation && !_returned &&
             (!currentSelection || (PanelCurrent(generation) && _selected?.Id == id &&
                 _tree is IClayTreeView tree && tree.SelectedIds.Contains(node.Id)));
 
-        if (!_returnAllowed || ReturnMode != "1" || Socket == "1" || !Current() || _returning == generation) return;
+        if (_pickerAddress != Navigation.Uri || !_returnAllowed || ReturnMode != "1" || Socket == "1" || !Current() || _returning == generation) return;
         if (!LocationSearchRoutes.CanReturnLocation(id, NodeInt(node, "WorkPlace"), WorkPlaceQuery))
         {
             _message = "Это расположение нельзя выбрать для текущего вызова.";
@@ -410,7 +485,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
                 _message = "Расположение больше недоступно для выбора.";
                 return;
             }
-            if (await JS.InvokeAsync<bool>("claySelectAdvancedSearch.returnValue", _lifetime.Token, RequestId, id))
+            if (await JS.InvokeAsync<bool>("claySelectAdvancedSearch.returnValue", _lifetime.Token, RequestId, _items ? (object)new[] { new { value = id, label = current.Name } } : id))
                 _returned = true;
             else if (Current())
                 _message = "Не удалось вернуть расположение в вызывающее окно.";
@@ -955,7 +1030,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
             StartLocation(target);
             await InvokeAsync(StateHasChanged);
         }
-        if (_total.HasValue) return;
+        if (_total.HasValue || ReturnMode != null) return;
         _viewState = new(
             int.TryParse(state.LastExpandedId, out var anchor) ? anchor : null,
             int.TryParse(state.SelectedIds.FirstOrDefault(), out var selected) ? selected : null);
