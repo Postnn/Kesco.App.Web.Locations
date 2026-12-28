@@ -221,7 +221,9 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     private ClayTreeOptions BuildTreeOptions() => new()
     {
         TreeId = "locations-search",
-        SelectionMode = ClayTreeSelectionMode.Single,
+        SelectionMode = ReturnMode == "2" && Socket != "1" ? ClayTreeSelectionMode.Multiple : ClayTreeSelectionMode.Single,
+        IsChecked = node => node.RawId is int id && _marks.Any(x => x.Id == id),
+        ToggleCheckedAsync = ToggleLocation,
         HierarchyMode = ClayTreeHierarchyMode.NestedSet,
         EnableDragDrop = _canUpdate && ReturnMode is null,
         ReparentNodeAsync = ReparentLocationAsync,
@@ -407,6 +409,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     private async Task ToggleLocation(ClayTreeNode node)
     {
         if (_checking || _returned || _returning != null || ReturnMode != "2" || node.RawId is not int id) return;
+        if (!LocationSearchRoutes.CanReturnLocation(id, NodeInt(node, "WorkPlace"), WorkPlaceQuery)) return;
         var generation = _generation;
         _checking = true;
         try
@@ -414,8 +417,10 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
             if (_marks.Any(x => x.Id == id)) _marks = _marks.Where(x => x.Id != id).ToArray();
             else
             {
-                var rows = await ReadMarks([id]);
-                if (IsCurrent(generation)) _marks = rows.Single().Toggle(_marks);
+                var previous = _marks;
+                var rows = await ReadMarks([..previous.Select(x => x.Id), id]);
+                if (IsCurrent(generation) && previous == _marks)
+                    _marks = BranchChoice.ToggleSnapshot(previous, id, rows, false, node.Left, node.Right);
             }
         }
         catch (FormatException e) { _message = e.Message; }
@@ -435,7 +440,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
             var fresh = await ReadMarks(ids);
             if (!IsCurrent(generation)) return;
             if (_pickerAddress != Navigation.Uri) return;
-            if (!ordered.SequenceEqual(fresh) || BranchChoice.Conflict(fresh))
+            if (!ordered.SequenceEqual(fresh.OrderBy(x => x.Id)) || BranchChoice.Conflict(fresh))
                 throw new FormatException("Проверьте выбранные расположения и их подчинённость.");
             object payload = _items ? fresh.Select(x => new { value = x.Id, label = x.Name }).ToArray() : ids;
             if (await JS.InvokeAsync<bool>("claySelectAdvancedSearch.returnValue", _lifetime.Token, RequestId, payload))
@@ -501,7 +506,11 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
         }
     }
 
-    private async Task CloseAsync() => await JS.InvokeVoidAsync("clayModelEquipmentForm.close", _lifetime.Token);
+    private async Task CloseAsync()
+    {
+        if (!_checking && !_returned && _returning == null)
+            await JS.InvokeVoidAsync("clayModelEquipmentForm.close", _lifetime.Token);
+    }
 
     private async Task ToggleLocationClosedAsync(ClayTreeNode node)
     {
@@ -551,7 +560,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     private async Task SelectNodeAsync(ClayTreeNode node)
     {
         if (_restoringSocketSelection || node.RawId is not int id || id <= 0) return;
-        if (_tree is IClayTreeView tree && !tree.SelectedIds.Contains(node.Id)) return;
+        if (_treeOptions?.SelectionMode != ClayTreeSelectionMode.Multiple && _tree is IClayTreeView tree && !tree.SelectedIds.Contains(node.Id)) return;
         if (_currentNode?.RawId is int currentId && currentId == id && PanelCurrent(_detailsGeneration)) return;
         if (_inlineSocketRow is not null && _selected is null)
         {

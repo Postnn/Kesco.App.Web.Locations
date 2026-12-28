@@ -137,3 +137,5 @@
         grid-template-columns: minmax(0, 1fr);
     }
 }
+
+.clay-tree-node-row:has([data-location-unavailable="yes"]) > input[type=checkbox] { display: none; }

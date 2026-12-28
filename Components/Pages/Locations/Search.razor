@@ -51,19 +51,13 @@
                                 @if (ReturnMode != null && Socket != "1" && node.RawId is int key &&
                                      LocationSearchRoutes.CanReturnLocation(key, NodeInt(node, "WorkPlace"), WorkPlaceQuery))
                                 {
-                                    @if (ReturnMode == "2")
-                                    {
-                                        <ClayCheckbox State="@_marks.Any(x => x.Id == key)" Title="@node.Text"
-                                                      Disabled="@(_checking || _returned || _returning != null)"
-                                                      StateChanged="@(_ => ToggleLocation(node))" />
-                                    }
-                                    else
+                                    @if (ReturnMode != "2")
                                     {
                                         <ClayButton Text="Выбрать расположение" Icon="@Icons.Material.Filled.ArrowBack"
                                                     OnClick="@(() => ReturnLocationAsync(node))" />
                                     }
                                 }
-                                <span @ondblclick="@(() => ReturnLocationAsync(node))" class="@NodeClass(node)" title="@NodeTitle(node)" @onclick="@(() => _tree!.SelectNodeAsync(node))" @onclick:stopPropagation="true">
+                                <span data-location-unavailable="@(node.RawId is not int code || !LocationSearchRoutes.CanReturnLocation(code, NodeInt(node, "WorkPlace"), WorkPlaceQuery) ? "yes" : null)" @ondblclick="@(() => ReturnLocationAsync(node))" class="@NodeClass(node)" title="@NodeTitle(node)" @onclick="@(() => _tree!.SelectNodeAsync(node))" @onclick:stopPropagation="true">
                                     @if ((ТипыОфисов)NodeInt(node, nameof(LocationDetails.Office)) == ТипыОфисов.Офис)
                                     {
                                         <img class="locations-tree-icon" src="@IconUrl("House.gif")" title="Офис" alt="Офис" />
@@ -391,7 +385,7 @@
                 <ClayToolbarButton Options="_confirmLocations" OnClick="SaveLocations"
                                    Disabled="@(_checking || _returned || _returning != null)" />
             }
-            <ClayToolbarButton Options="_cancelOptions" OnClick="CloseAsync" />
+            <ClayToolbarButton Options="_cancelOptions" OnClick="CloseAsync" Disabled="@(_checking || _returned || _returning != null)" />
         </ClayToolbar>
     }
 </ClaySearchPage>
