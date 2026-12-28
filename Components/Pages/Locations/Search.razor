@@ -199,7 +199,7 @@
                             <RowActions Context="row">
                                 @if (IsInlineSocket(row))
                                 {
-                                    <ClayButton Icon="@Icons.Material.Filled.Check" Text="Сохранить" OnClick="@(() => PanelCurrent(version) && IsInlineSocket(row) ? SaveInlineSocketAsync() : Task.CompletedTask)" Disabled="_inlineSocketSaving" />
+                                    <ClayButton Icon="@Icons.Material.Filled.Check" Text="Применить" OnClick="@(() => PanelCurrent(version) && IsInlineSocket(row) ? SaveInlineSocketAsync() : Task.CompletedTask)" Disabled="_inlineSocketSaving" />
                                     <ClayButton Icon="@Icons.Material.Filled.Close" Text="Отмена" OnClick="@(() => { if (PanelCurrent(version) && IsInlineSocket(row)) CancelInlineSocket(); })" Disabled="_inlineSocketSaving" />
                                 }
                                 else
@@ -388,8 +388,8 @@
             @if (ReturnMode == "2" && _treeOptions != null)
             {
                 <span title="@string.Join(", ", _marks.Select(x => x.Name))">Выбрано: @_marks.Length</span>
-                <ClayButton Text="Сохранить" Icon="@Icons.Material.Filled.Save" OnClick="SaveLocations"
-                            Disabled="@(_checking || _returned || _returning != null)" />
+                <ClayToolbarButton Options="_confirmLocations" OnClick="SaveLocations"
+                                   Disabled="@(_checking || _returned || _returning != null)" />
             }
             <ClayToolbarButton Options="_cancelOptions" OnClick="CloseAsync" />
         </ClayToolbar>

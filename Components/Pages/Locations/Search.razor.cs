@@ -58,6 +58,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
     {
         Label = "Территории", AutoSelectSingle = true, AlwaysShowAdvancedSearch = true, AdvanceFocusOnSelection = true,
     };
+    private readonly ClayToolbarButtonOptions _confirmLocations = new() { Text = "OK", Icon = Icons.Material.Filled.Check, Color = Color.Primary, Variant = Variant.Filled };
     private readonly ClayToolbarButtonOptions _cancelOptions = new() { Text = "Отмена", Icon = Icons.Material.Filled.Close };
     private readonly ClayToolbarButtonOptions _selectLocationOptions = new()
     {
@@ -596,7 +597,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
                     {
                         { item => item.Message, "Сохранить новую розетку перед переходом на другое расположение?" },
                         { item => item.CloseText, "Не сохранять и перейти" },
-                        { item => item.ResetText, "Сохранить" },
+                        { item => item.ResetText, "OK" },
                     }, new DialogOptionsEx { DragMode = MudDialogDragMode.Simple, MaxWidth = MaxWidth.Small });
                 if (await dialog.Result is not { Canceled: false, Data: ClayEditorCancelChoice choice } ||
                     choice == ClayEditorCancelChoice.Continue || !PanelCurrent(generation) || owner != _inlineSocketRow)
