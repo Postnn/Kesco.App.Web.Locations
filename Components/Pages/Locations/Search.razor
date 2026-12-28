@@ -57,7 +57,7 @@
                                                     OnClick="@(() => ReturnLocationAsync(node))" />
                                     }
                                 }
-                                <span data-location-unavailable="@(node.RawId is not int code || !LocationSearchRoutes.CanReturnLocation(code, NodeInt(node, "WorkPlace"), WorkPlaceQuery) ? "yes" : null)" @ondblclick="@(() => ReturnLocationAsync(node))" class="@NodeClass(node)" title="@NodeTitle(node)" @onclick="@(() => _tree!.SelectNodeAsync(node))" @onclick:stopPropagation="true">
+                                <span data-location-unavailable="@(node.RawId is not int code || !_marks.Any(x => x.Id == code) && !LocationSearchRoutes.CanReturnLocation(code, NodeInt(node, "WorkPlace"), WorkPlaceQuery) ? "yes" : null)" @ondblclick="@(() => ReturnLocationAsync(node))" class="@NodeClass(node)" title="@NodeTitle(node)" @onclick="@(() => _tree!.SelectNodeAsync(node))" @onclick:stopPropagation="true">
                                     @if ((ТипыОфисов)NodeInt(node, nameof(LocationDetails.Office)) == ТипыОфисов.Офис)
                                     {
                                         <img class="locations-tree-icon" src="@IconUrl("House.gif")" title="Офис" alt="Офис" />
@@ -382,6 +382,15 @@
             @if (ReturnMode == "2" && _treeOptions != null)
             {
                 <span title="@string.Join(", ", _marks.Select(x => x.Name))">Выбрано: @_marks.Length</span>
+                @if (_marks.Length > 0)
+                {
+                    <MudMenu Label="Снять отметку" Disabled="@(_checking || _returned || _returning != null)">
+                        @foreach (var mark in _marks)
+                        {
+                            <MudMenuItem @key="mark.Id" OnClick="@(() => RemoveMark(mark.Id))">@mark.Name (@mark.Id)</MudMenuItem>
+                        }
+                    </MudMenu>
+                }
                 <ClayToolbarButton Options="_confirmLocations" OnClick="SaveLocations"
                                    Disabled="@(_checking || _returned || _returning != null)" />
             }

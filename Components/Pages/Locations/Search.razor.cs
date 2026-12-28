@@ -227,7 +227,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
         HierarchyMode = ClayTreeHierarchyMode.NestedSet,
         EnableDragDrop = _canUpdate && ReturnMode is null,
         ReparentNodeAsync = ReparentLocationAsync,
-        ReorderNodeAsync = ReorderLocationAsync,
+        ReorderRelativeAsync = ReorderLocationAsync,
         Schema = new()
         {
             IdColumn = "Id", TextColumn = "Text", ParentColumn = "ParentId",
@@ -279,6 +279,12 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
         ];
     }
 
+    private static LocationTreeRow Snapshot(ClayTreeNode item) => new()
+            {
+                Id = (int)item.RawId!, ParentId = item.ParentId as int?,
+                Left = checked((int)item.Left!.Value), Right = checked((int)item.Right!.Value)
+            };
+
     private async Task<bool> ReparentLocationAsync(ClayTreeNode node, ClayTreeNode? parent)
     {
         if (_total.HasValue)
@@ -293,7 +299,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
         }
         try
         {
-            return await LocationWriteData.ReparentAsync(Db, id, parent?.RawId as int?, _lifetime.Token);
+            return await LocationWriteData.ReparentAsync(Db, Snapshot(node), parent == null ? null : Snapshot(parent), _lifetime.Token);
         }
         catch (LocationRuleException ex)
         {
@@ -302,7 +308,7 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
         }
     }
 
-    private async Task<bool> ReorderLocationAsync(ClayTreeNode node, long newLeft)
+    private async Task<bool> ReorderLocationAsync(ClayTreeNode node, ClayTreeNode target, ClayTreeNode anchor, bool after)
     {
         if (_total.HasValue)
         {
@@ -312,10 +318,11 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
         if (node.RawId is not int id) return false;
         try
         {
-            return await LocationWriteData.ReorderAsync(Db, id, newLeft, _lifetime.Token);
+            return await LocationWriteData.ReorderAsync(Db, Snapshot(node), Snapshot(target), Snapshot(anchor), after, _lifetime.Token);
         }
         catch (LocationRuleException ex)
         {
+            await ReloadTreeAsync();
             _message = ex.Message;
             return false;
         }
@@ -406,10 +413,17 @@ public partial class Search : IAsyncDisposable, IClayTreeStateStore
         return rows.Select(x => new BranchChoice(x.Id, x.Text, x.Left, x.Right)).ToArray();
     }
 
+    private void RemoveMark(int id)
+    {
+        if (_checking || _returned || _returning != null || ReturnMode != "2") return;
+        _marks = _marks.Where(x => x.Id != id).ToArray();
+        _message = null;
+    }
+
     private async Task ToggleLocation(ClayTreeNode node)
     {
         if (_checking || _returned || _returning != null || ReturnMode != "2" || node.RawId is not int id) return;
-        if (!LocationSearchRoutes.CanReturnLocation(id, NodeInt(node, "WorkPlace"), WorkPlaceQuery)) return;
+        if (!_marks.Any(x => x.Id == id) && !LocationSearchRoutes.CanReturnLocation(id, NodeInt(node, "WorkPlace"), WorkPlaceQuery)) return;
         var generation = _generation;
         _checking = true;
         try
